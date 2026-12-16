@@ -88,24 +88,31 @@ $('#retry').onclick = () => {
   film.src = preferredSource
   syncVideo()
 }
-// Live Web Audio bitcrusher (6.5-bit quantization + sample-and-hold decimation + warm lowpass).
+// Live Web Audio 16/32-bit interpolated console-era bitcrusher
+// (~18 kHz linear-interpolated PCM + gentle 10.5-bit DAC sheen + warm 9.5 kHz reconstruction filter).
 let audioCtx = null, audioReady = false
 const workletCode = `
 class Bitcrusher extends AudioWorkletProcessor {
-  constructor() { super(); this.ph = [0, 0]; this.held = [0, 0]; }
+  constructor() { super(); this.ph = [0, 0]; this.prev = [0, 0]; this.next = [0, 0]; }
   process(inputs, outputs) {
     const inp = inputs[0], out = outputs[0];
     if (!inp || !inp.length) return true;
-    const step = Math.pow(0.5, 6.5), inv = 1 / step, hold = 4.5, wet = 0.82;
+    const step = Math.pow(0.5, 10.5), inv = 1 / step, hold = 2.45, wet = 0.58;
     for (let ch = 0; ch < out.length; ch++) {
       const src = inp[ch] || inp[0], dst = out[ch];
-      let p = this.ph[ch] || 0, h = this.held[ch] || 0;
+      let p = this.ph[ch] || 0, a = this.prev[ch] || 0, b = this.next[ch] || 0;
       for (let i = 0; i < dst.length; i++) {
         p += 1;
-        if (p >= hold) { p -= hold; h = Math.round(src[i] * inv) * step; }
-        dst[i] = src[i] * (1 - wet) + h * wet;
+        if (p >= hold) {
+          p -= hold;
+          a = b;
+          b = Math.round(src[i] * inv) * step;
+        }
+        const frac = p / hold;
+        const interp = a + (b - a) * frac;
+        dst[i] = src[i] * (1 - wet) + interp * wet;
       }
-      this.ph[ch] = p; this.held[ch] = h;
+      this.ph[ch] = p; this.prev[ch] = a; this.next[ch] = b;
     }
     return true;
   }
@@ -125,8 +132,8 @@ async function ensureBitcrusher() {
     const source = audioCtx.createMediaElementSource(film)
     const lp = audioCtx.createBiquadFilter()
     lp.type = 'lowpass'
-    lp.frequency.value = 6200
-    lp.Q.value = .8
+    lp.frequency.value = 9500
+    lp.Q.value = .65
     lp.connect(audioCtx.destination)
 
     if (audioCtx.audioWorklet) {
@@ -137,7 +144,6 @@ async function ensureBitcrusher() {
         source.connect(crusher)
         crusher.connect(lp)
       } catch {
-        // Fallback if worklet blob is blocked
         const shaper = makeQuantizer(audioCtx)
         source.connect(shaper)
         shaper.connect(lp)
@@ -145,23 +151,22 @@ async function ensureBitcrusher() {
         URL.revokeObjectURL(url)
       }
     } else {
-      // Plain HTTP / non-secure LAN fallback: staircase bit-quantizer WaveShaper
       const shaper = makeQuantizer(audioCtx)
       source.connect(shaper)
       shaper.connect(lp)
     }
     if (audioCtx.state === 'suspended') await audioCtx.resume()
   } catch {
-    // Keep clean uncrushed playback if Web Audio is unavailable
+    // Keep clean playback if Web Audio is unavailable
   }
 }
 
 function makeQuantizer(ctx) {
   const shaper = ctx.createWaveShaper()
-  const n = 2048, curve = new Float32Array(n), levels = Math.pow(2, 6.5) * .5
+  const n = 2048, curve = new Float32Array(n), levels = Math.pow(2, 10.5) * .5
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1
-    curve[i] = x * .18 + (Math.round(x * levels) / levels) * .82
+    curve[i] = x * .42 + (Math.round(x * levels) / levels) * .58
   }
   shaper.curve = curve
   return shaper
