@@ -1,5 +1,6 @@
 import {loadCollection} from './collection.js'
 import {paint, setAlbum, resize, setPointer, isMeshActive} from './art.js'
+import {initSignature} from './signature.js'
 
 const $ = s => document.querySelector(s)
 const stage = $('#stage')
@@ -226,6 +227,11 @@ function stagePoint(e) {
 }
 
 window.addEventListener('pointermove', e => {
+  if (e.target?.closest?.('header')) {
+    setPointer(0, 0, false, e.pointerType === 'touch')
+    scheduleLoop()
+    return
+  }
   const [x, y] = stagePoint(e)
   setPointer(x, y, true, e.pointerType === 'touch')
   scheduleLoop()
@@ -267,6 +273,8 @@ const preferredSource = matchMedia('(max-width: 760px), (pointer: coarse) and (m
   ? '/escape-mobile.mp4' : '/escape.mp4'
 film.src = preferredSource
 syncVideo()
+
+initSignature()
 
 loadCollection().then(photos => {
   if (!photos.length) return

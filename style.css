@@ -1,4 +1,5 @@
 @font-face { font-family:"Inter Variable"; src:url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2"); font-weight:100 900; font-display:swap }
+@font-face { font-family:"Bitcount Grid Single"; src:url("/fonts/bitcount-grid-single-500.woff2") format("woff2"); font-weight:500; font-style:normal; font-display:swap }
 :root {
   --paper:#ffffff;
   --ink:#070709;
@@ -17,8 +18,82 @@ h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(
 header { z-index:2; display:flex; align-items:center; justify-content:space-between; position:absolute; left:max(var(--space),env(safe-area-inset-left)); right:max(var(--space),env(safe-area-inset-right)); top:calc(max(env(safe-area-inset-top), 3.4vh) - 2px); pointer-events:none }
 header > * { pointer-events:auto }
 nav,.signature,button { display:flex; align-items:center }
-.signature { font-size:clamp(20px,1.72vw,34px); letter-spacing:-.065em; font-weight:760; gap:.44em }
-.signature svg { width:1.7em; fill:currentColor; stroke:none }
+.signature { font-family:"Bitcount Grid Single", ui-monospace, monospace; font-size:clamp(21px,1.88vw,36px); letter-spacing:-.01em; font-weight:500; font-synthesis:none; gap:.38em; line-height:1; white-space:pre; cursor:default }
+.signature svg { width:1.45em; fill:currentColor; stroke:none; flex:none }
+.signature .name { position:relative; display:inline-block; line-height:1 }
+.signature .ch { position:relative; display:inline-block; vertical-align:top }
+.signature .replace { color:transparent }
+.signature .tile, .signature .dust {
+  position:absolute;
+  top:50%;
+  left:50%;
+  translate:-50% -50%;
+  width:clamp(.35em, 100%, .78em);
+  aspect-ratio:1;
+  display:grid;
+  place-items:center;
+  color:var(--paper);
+  background:var(--ink);
+  font-family:'Inter Variable', sans-serif;
+  font-style:normal;
+  letter-spacing:0;
+  z-index:1;
+}
+.signature .tile b { font-size:.48em; line-height:1; font-weight:800 }
+.signature .tile.dot::before, .signature .tile.ring::before {
+  content:'';
+  width:68%;
+  aspect-ratio:1;
+  background:currentColor;
+  border-radius:50%;
+}
+.signature .tile.ring::before {
+  box-sizing:border-box;
+  width:58%;
+  border-radius:0;
+  border:max(1px, .06em) solid;
+  background:none;
+}
+.signature .token {
+  position:absolute;
+  inset:0;
+  display:grid;
+  place-content:center;
+  font:700 .68em/1 ui-monospace, monospace;
+  color:var(--ink);
+  letter-spacing:0;
+}
+.signature .dust {
+  background:none;
+  color:var(--ink);
+  height:.74em;
+  width:max(100%, .36em);
+  font-family:ui-monospace, monospace;
+}
+.signature .dust i { position:absolute; font:normal 600 .15em/1 ui-monospace, monospace }
+.signature .negative {
+  position:absolute;
+  inset:0;
+  background:var(--ink);
+  color:var(--paper);
+  text-shadow:-1px 0 #00a5eb, 1px 0 #ff5a14;
+  -webkit-text-stroke:1px var(--paper);
+  clip-path:inset(38% 0 40%);
+  transform:translateX(.04em);
+}
+.signature .screen {
+  position:absolute;
+  inset:0;
+  color:var(--ink);
+  text-shadow:-.035em 0 #2a4ae6, .035em 0 #ff5a14;
+  --pitch:max(3px, .114em);
+  mask-image:radial-gradient(circle, black 34%, transparent 39%),
+             radial-gradient(circle, black 34%, transparent 39%);
+  mask-position:0 0, calc(var(--pitch) / 2) calc(var(--pitch) / 2);
+  mask-size:var(--pitch) var(--pitch);
+}
+.signature .screen.cut { clip-path:inset(39% 0 37%); transform:translateX(.09em) skewX(-12deg) }
+.signature .screen.rest { clip-path:polygon(0 0,100% 0,100% 39%,0 39%,0 63%,100% 63%,100% 100%,0 100%) }
 nav { gap:clamp(24px,3vw,55px) }
 button { border:0; background:none; color:inherit; font:inherit; font-size:clamp(14px,1.1vw,20px); letter-spacing:-.035em; padding:0; cursor:pointer; touch-action:manipulation; min-width:44px; min-height:44px; justify-content:center; gap:.6em; -webkit-tap-highlight-color:transparent }
 button:focus-visible,a:focus-visible { outline:2px solid currentColor; outline-offset:5px }
@@ -38,7 +113,7 @@ body:not(.playing) .wave b { animation-play-state:paused }
   #sound:hover { opacity:.60 }
 }
 @media(max-width:720px) {
-  .signature { font-size:18px; gap:6px }
+  .signature { font-size:19px; gap:6px }
   nav { gap:20px }
   header { top:max(env(safe-area-inset-top),2.5vh) }
   .wave {gap:1.5px}
@@ -47,7 +122,7 @@ body:not(.playing) .wave b { animation-play-state:paused }
 @media(max-width:390px) {
   :root { --space:16px }
   nav { gap:15px }
-  .signature { font-size:16px }
+  .signature { font-size:17px }
   .wave b:nth-child(n+6) { display:none }
 }
 @media(max-height:520px) {
