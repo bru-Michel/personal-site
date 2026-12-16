@@ -96,7 +96,7 @@ let atlas = null
 let photoIdxA = 0, photoIdxB = 0, photoMix = 1, photoFadeStart = -99, photoFadeDur = 1.4
 let nextAutoSwitch = 14, idleHandle = 0
 
-// Interactive pointer, runner-hover inversion & acceleration-gated sand-sift state
+// Interactive pointer, character-only hover inversion & acceleration-gated sand-sift state
 let ptrX = -999, ptrY = -999, ptrPrevX = -999, ptrPrevY = -999
 let ptrVX = 0, ptrVY = 0, ptrSpeed = 0, ptrActive = false, ptrPresence = 0, ptrIsTouch = false
 let glowX = -999, glowY = -999, glowPresence = 0
@@ -582,8 +582,8 @@ function stepDynamics(t) {
     siftEnergy = Math.max(0, siftEnergy * Math.exp(-1.5 * dt))
   }
 
-  // Detect cursor hovering over the running animation (3x3 cell neighborhood + 120ms hysteresis
-  // so small gaps between limbs never chatter) and toggle crisp darkroom color inversion.
+  // Detect cursor hovering directly over the running characters (3x3 cell neighborhood + 120ms hysteresis
+  // so small gaps between limbs never chatter) and toggle crisp character-only negative inversion.
   let overRunner = false
   if (ptrActive && cols > 0 && rows > 0) {
     const pc = Math.floor((ptrX - offX) / cell)
@@ -606,11 +606,7 @@ function stepDynamics(t) {
   } else if (invertHold > 0) {
     invertHold = Math.max(0, invertHold - dt)
   }
-  const nextInverted = overRunner || invertHold > 0
-  if (nextInverted !== inverted) {
-    inverted = nextInverted
-    document.body.classList.toggle('inverted', inverted)
-  }
+  inverted = overRunner || invertHold > 0
 
   // Update per-cell sand-sifting reveal & critically damped displacement field.
   const maxR = Math.min(width, height) * (small ? .26 : .22)
@@ -939,7 +935,8 @@ function compileTextMatrix(t) {
   }
 }
 
-// Render the compiled text matrix from the crisp Retina typographic atlas.
+// Render the compiled text matrix in two clean depth passes so mouse hover & sand-sifted
+// background photos always stay strictly BEHIND Nagara & Mizuho (zero bleed onto the runners).
 function renderTextMatrix() {
   const {canvas: src, tile} = atlas
   const drawSize = cell * scale
@@ -960,68 +957,130 @@ function renderTextMatrix() {
   const colFontSize = Math.round(drawSize * .66)
   let colFontReady = false
 
+  function drawCell(i, dx, dy) {
+    const tok = tokBuf[i]
+    if (tok === T_EMPTY) return
+
+    const a = alphaBuf[i]
+    if (a !== curAlpha) {
+      ctx.globalAlpha = a
+      curAlpha = a
+    }
+
+    let sx = 0, sy = 0, isSolidTile = false
+    if (tok === T_SOLID) { sx = 0; sy = 0; isSolidTile = true }
+    else if (tok === T_PUNCH_DOT) { sx = tile; sy = 0; isSolidTile = true }
+    else if (tok === T_PUNCH_RING) { sx = tile * 2; sy = 0; isSolidTile = true }
+    else if (tok === T_DOT) { sx = tile * 3; sy = 0 }
+    else if (tok === T_PLUS) { sx = tile * 4; sy = 0 }
+    else if (tok === T_DASH) { sx = tile * 5; sy = 0 }
+    else if (tok === T_GHOST_PLUS) { sx = tile * 6; sy = 0 }
+    else if (tok === T_GHOST_DASH) { sx = tile * 7; sy = 0 }
+    else if (tok === T_PUNCH_CHAR) { sx = chBuf[i] * tile; sy = tile; isSolidTile = true }
+    else if (tok === T_STIPPLE) { sx = colBuf[i] * tile; sy = tile * 2 }
+    else if (tok === T_LYRIC_BOLD) { sx = chBuf[i] * tile; sy = tile * 3 }
+    else if (tok === T_LYRIC) { sx = chBuf[i] * tile; sy = tile * 4 }
+    else if (tok === T_GHOST_LYRIC) { sx = chBuf[i] * tile; sy = tile * 5 }
+    else if (tok === T_COLOR) { sx = colBuf[i] * tile; sy = tile * 6; isSolidTile = true }
+    else if (tok === T_CORD) { sx = colBuf[i] * tile; sy = tile * 7; isSolidTile = true }
+
+    const sz = isSolidTile ? solidDraw : glyphDraw
+    ctx.drawImage(src, sx, sy, tile, tile, Math.floor(dx), Math.floor(dy), sz, sz)
+
+    // Imprint crisp song lyric glyphs onto colored tiles & cord tiles so even the color mosaic runs from text!
+    if ((tok === T_CORD || (tok === T_COLOR && cellHash[i] > .52)) && chBuf[i] >= 0) {
+      if (!colFontReady) {
+        ctx.font = `720 ${colFontSize}px "Inter Variable", sans-serif`
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        colFontReady = true
+      }
+      const pal = tok === T_CORD ? CORD_PALETTE[colBuf[i]] : SHUBIN_PALETTE[colBuf[i]]
+      ctx.fillStyle = pal.ink
+      ctx.fillText(UNIQUE_CHARS[chBuf[i]], dx + drawSize * .5, dy + drawSize * .53)
+    }
+  }
+
+  // Pass 1: Background layer (slow-hover lyrics, sand-sifted memory photo, subtle motion wake).
   for (let r = 0; r < rows; r++) {
     const ro = r * cols
     const baseY = oy + r * drawSize
     for (let c = 0; c < cols; c++) {
       const i = ro + c
-      const tok = tokBuf[i]
-      if (tok === T_EMPTY) continue
+      if (fgBuf[i] >= .36 || tokBuf[i] === T_EMPTY) continue
+      drawCell(i, ox + c * drawSize + dispXBuf[i] * scale, baseY + dispYBuf[i] * scale)
+    }
+  }
 
-      const a = alphaBuf[i]
-      if (a !== curAlpha) {
-        ctx.globalAlpha = a
-        curAlpha = a
-      }
-
-      // Keep foreground silhouette tiles cleanly locked to grid; apply sand displacement to background memories.
-      const isFgCell = fgBuf[i] >= .36
-      const dx = ox + c * drawSize + (isFgCell ? 0 : dispXBuf[i] * scale)
-      const dy = baseY + (isFgCell ? 0 : dispYBuf[i] * scale)
-
-      let sx = 0, sy = 0, isSolidTile = false
-      if (tok === T_SOLID) { sx = 0; sy = 0; isSolidTile = true }
-      else if (tok === T_PUNCH_DOT) { sx = tile; sy = 0; isSolidTile = true }
-      else if (tok === T_PUNCH_RING) { sx = tile * 2; sy = 0; isSolidTile = true }
-      else if (tok === T_DOT) { sx = tile * 3; sy = 0 }
-      else if (tok === T_PLUS) { sx = tile * 4; sy = 0 }
-      else if (tok === T_DASH) { sx = tile * 5; sy = 0 }
-      else if (tok === T_GHOST_PLUS) { sx = tile * 6; sy = 0 }
-      else if (tok === T_GHOST_DASH) { sx = tile * 7; sy = 0 }
-      else if (tok === T_PUNCH_CHAR) { sx = chBuf[i] * tile; sy = tile; isSolidTile = true }
-      else if (tok === T_STIPPLE) { sx = colBuf[i] * tile; sy = tile * 2 }
-      else if (tok === T_LYRIC_BOLD) { sx = chBuf[i] * tile; sy = tile * 3 }
-      else if (tok === T_LYRIC) { sx = chBuf[i] * tile; sy = tile * 4 }
-      else if (tok === T_GHOST_LYRIC) { sx = chBuf[i] * tile; sy = tile * 5 }
-      else if (tok === T_COLOR) { sx = colBuf[i] * tile; sy = tile * 6; isSolidTile = true }
-      else if (tok === T_CORD) { sx = colBuf[i] * tile; sy = tile * 7; isSolidTile = true }
-
-      const sz = isSolidTile ? solidDraw : glyphDraw
-      ctx.drawImage(src, sx, sy, tile, tile, Math.floor(dx), Math.floor(dy), sz, sz)
-
-      // Imprint crisp song lyric glyphs onto colored tiles & cord tiles so even the color mosaic runs from text!
-      if ((tok === T_CORD || (tok === T_COLOR && cellHash[i] > .52)) && chBuf[i] >= 0) {
-        if (!colFontReady) {
-          ctx.font = `720 ${colFontSize}px "Inter Variable", sans-serif`
-          ctx.textAlign = 'center'
-          ctx.textBaseline = 'middle'
-          colFontReady = true
+  // Occlude any displaced background tiles behind the runners' bright shirts/faces with clean white paper.
+  if (sandEnergy > .005 || glowPresence > .01) {
+    if (curAlpha !== 1) { ctx.globalAlpha = 1; curAlpha = 1 }
+    ctx.fillStyle = '#ffffff'
+    for (let r = 0; r < rows; r++) {
+      const ro = r * cols
+      const dy = Math.floor(oy + r * drawSize)
+      for (let c = 0; c < cols; c++) {
+        if (fgBuf[ro + c] >= .36) {
+          ctx.fillRect(Math.floor(ox + c * drawSize), dy, solidDraw, solidDraw)
         }
-        const pal = tok === T_CORD ? CORD_PALETTE[colBuf[i]] : SHUBIN_PALETTE[colBuf[i]]
-        ctx.fillStyle = pal.ink
-        ctx.fillText(UNIQUE_CHARS[chBuf[i]], dx + drawSize * .5, dy + drawSize * .53)
       }
     }
   }
+
+  // Pass 2: Foreground runners (Nagara & Mizuho + orange cord) — always crisp on top!
+  for (let r = 0; r < rows; r++) {
+    const ro = r * cols
+    const baseY = oy + r * drawSize
+    for (let c = 0; c < cols; c++) {
+      const i = ro + c
+      if (fgBuf[i] < .36 || tokBuf[i] === T_EMPTY) continue
+      drawCell(i, ox + c * drawSize, baseY)
+    }
+  }
+
   ctx.globalAlpha = 1
   ctx.imageSmoothingEnabled = true
 
-  // Crisp photographic negative inversion when hovering directly over the running animation.
+  // Invert ONLY the running characters' cells when hovering over them (page paper & header stay white).
+  // Exact non-overlapping integer cell bounds prevent double-inversion on seams.
   if (inverted) {
     ctx.globalCompositeOperation = 'difference'
     ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, stage.width, stage.height)
+    for (let r = 0; r < rows; r++) {
+      const ro = r * cols
+      const y0 = Math.round(oy + r * drawSize)
+      const rh = Math.round(oy + (r + 1) * drawSize) - y0
+      for (let c = 0; c < cols; c++) {
+        if (fgBuf[ro + c] >= .36) {
+          const x0 = Math.round(ox + c * drawSize)
+          const cw = Math.round(ox + (c + 1) * drawSize) - x0
+          ctx.fillRect(x0, y0, cw, rh)
+        }
+      }
+    }
     ctx.globalCompositeOperation = 'source-over'
+
+    // Trace a crisp architectural hairline around inverted solid-white hair/clothing outer edges
+    // so the negative cutout stays razor-sharp against the white gallery paper.
+    ctx.strokeStyle = '#070709'
+    ctx.lineWidth = Math.max(1, Math.round(1.25 * scale))
+    ctx.beginPath()
+    for (let r = 0; r < rows; r++) {
+      const ro = r * cols
+      const y0 = Math.round(oy + r * drawSize) + .5
+      const y1 = Math.round(oy + (r + 1) * drawSize) + .5
+      for (let c = 0; c < cols; c++) {
+        const i = ro + c
+        if (fgBuf[i] < .36 || tokBuf[i] !== T_SOLID) continue
+        const x0 = Math.round(ox + c * drawSize) + .5
+        const x1 = Math.round(ox + (c + 1) * drawSize) + .5
+        if (r === 0 || fgBuf[i - cols] < .36) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y0) }
+        if (r === rows - 1 || fgBuf[i + cols] < .36) { ctx.moveTo(x0, y1); ctx.lineTo(x1, y1) }
+        if (c === 0 || fgBuf[i - 1] < .36) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y1) }
+        if (c === cols - 1 || fgBuf[i + 1] < .36) { ctx.moveTo(x1, y0); ctx.lineTo(x1, y1) }
+      }
+    }
+    ctx.stroke()
   }
 }
 

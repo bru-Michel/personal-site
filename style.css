@@ -8,7 +8,6 @@
   color:var(--ink);
   background:var(--paper);
 }
-body.inverted { --paper:#060608; --ink:#ffffff; color:var(--ink); background:var(--paper) }
 * { box-sizing:border-box }
 body, h1 { margin:0 }
 body { -webkit-text-size-adjust:100%; text-size-adjust:100%; overflow:hidden; overscroll-behavior:none; background:var(--paper) }
