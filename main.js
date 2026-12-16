@@ -88,36 +88,35 @@ $('#retry').onclick = () => {
   film.src = preferredSource
   syncVideo()
 }
-// Live Web Audio 16/32-bit interpolated console-era bitcrusher
-// (~18 kHz linear-interpolated PCM + gentle 10.5-bit DAC sheen + warm 9.5 kHz reconstruction filter).
+// Live Web Audio chiptune processor:
+// 220 Hz chip highpass -> 2.4 kHz lead presence -> 4.2-bit Game Boy wave-channel quantizer
+// + 7.5x zero-order sample-and-hold (~5.9 kHz chip clock) -> 7.2 kHz console lowpass.
 let audioCtx = null, audioReady = false
 const workletCode = `
-class Bitcrusher extends AudioWorkletProcessor {
-  constructor() { super(); this.ph = [0, 0]; this.prev = [0, 0]; this.next = [0, 0]; }
+class ChiptuneCrusher extends AudioWorkletProcessor {
+  constructor() { super(); this.ph = [0, 0]; this.held = [0, 0]; }
   process(inputs, outputs) {
     const inp = inputs[0], out = outputs[0];
     if (!inp || !inp.length) return true;
-    const step = Math.pow(0.5, 10.5), inv = 1 / step, hold = 2.45, wet = 0.58;
+    const step = Math.pow(0.5, 4.2), inv = 1 / step, hold = 7.5, wet = 0.94;
     for (let ch = 0; ch < out.length; ch++) {
       const src = inp[ch] || inp[0], dst = out[ch];
-      let p = this.ph[ch] || 0, a = this.prev[ch] || 0, b = this.next[ch] || 0;
+      let p = this.ph[ch] || 0, h = this.held[ch] || 0;
       for (let i = 0; i < dst.length; i++) {
         p += 1;
         if (p >= hold) {
           p -= hold;
-          a = b;
-          b = Math.round(src[i] * inv) * step;
+          const driven = Math.tanh(src[i] * 1.65);
+          h = Math.round(driven * inv) * step * 0.88;
         }
-        const frac = p / hold;
-        const interp = a + (b - a) * frac;
-        dst[i] = src[i] * (1 - wet) + interp * wet;
+        dst[i] = src[i] * (1 - wet) + h * wet;
       }
-      this.ph[ch] = p; this.prev[ch] = a; this.next[ch] = b;
+      this.ph[ch] = p; this.held[ch] = h;
     }
     return true;
   }
 }
-registerProcessor('bitcrusher', Bitcrusher);`
+registerProcessor('chiptune', ChiptuneCrusher);`
 
 async function ensureBitcrusher() {
   if (audioReady) {
@@ -130,29 +129,51 @@ async function ensureBitcrusher() {
   try {
     audioCtx = new AC()
     const source = audioCtx.createMediaElementSource(film)
+
+    const hp = audioCtx.createBiquadFilter()
+    hp.type = 'highpass'
+    hp.frequency.value = 220
+
+    const mid = audioCtx.createBiquadFilter()
+    mid.type = 'peaking'
+    mid.frequency.value = 2400
+    mid.Q.value = 1.2
+    mid.gain.value = 4.5
+
     const lp = audioCtx.createBiquadFilter()
     lp.type = 'lowpass'
-    lp.frequency.value = 9500
-    lp.Q.value = .65
-    lp.connect(audioCtx.destination)
+    lp.frequency.value = 7200
+    lp.Q.value = 1.1
+
+    const lim = audioCtx.createDynamicsCompressor()
+    lim.threshold.value = -6
+    lim.knee.value = 6
+    lim.ratio.value = 12
+    lim.attack.value = .003
+    lim.release.value = .08
+
+    source.connect(hp)
+    hp.connect(mid)
+    lp.connect(lim)
+    lim.connect(audioCtx.destination)
 
     if (audioCtx.audioWorklet) {
       const url = URL.createObjectURL(new Blob([workletCode], {type: 'application/javascript'}))
       try {
         await audioCtx.audioWorklet.addModule(url)
-        const crusher = new AudioWorkletNode(audioCtx, 'bitcrusher')
-        source.connect(crusher)
-        crusher.connect(lp)
+        const chip = new AudioWorkletNode(audioCtx, 'chiptune')
+        mid.connect(chip)
+        chip.connect(lp)
       } catch {
         const shaper = makeQuantizer(audioCtx)
-        source.connect(shaper)
+        mid.connect(shaper)
         shaper.connect(lp)
       } finally {
         URL.revokeObjectURL(url)
       }
     } else {
       const shaper = makeQuantizer(audioCtx)
-      source.connect(shaper)
+      mid.connect(shaper)
       shaper.connect(lp)
     }
     if (audioCtx.state === 'suspended') await audioCtx.resume()
@@ -163,10 +184,11 @@ async function ensureBitcrusher() {
 
 function makeQuantizer(ctx) {
   const shaper = ctx.createWaveShaper()
-  const n = 2048, curve = new Float32Array(n), levels = Math.pow(2, 10.5) * .5
+  const n = 2048, curve = new Float32Array(n), levels = Math.pow(2, 4.2) * .5
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1
-    curve[i] = x * .42 + (Math.round(x * levels) / levels) * .58
+    const driven = Math.tanh(x * 1.65)
+    curve[i] = x * .06 + (Math.round(driven * levels) / levels) * .88 * .94
   }
   shaper.curve = curve
   return shaper
