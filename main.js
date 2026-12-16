@@ -88,10 +88,90 @@ $('#retry').onclick = () => {
   film.src = preferredSource
   syncVideo()
 }
+// Live Web Audio bitcrusher (6.5-bit quantization + sample-and-hold decimation + warm lowpass).
+let audioCtx = null, audioReady = false
+const workletCode = `
+class Bitcrusher extends AudioWorkletProcessor {
+  constructor() { super(); this.ph = [0, 0]; this.held = [0, 0]; }
+  process(inputs, outputs) {
+    const inp = inputs[0], out = outputs[0];
+    if (!inp || !inp.length) return true;
+    const step = Math.pow(0.5, 6.5), inv = 1 / step, hold = 4.5, wet = 0.82;
+    for (let ch = 0; ch < out.length; ch++) {
+      const src = inp[ch] || inp[0], dst = out[ch];
+      let p = this.ph[ch] || 0, h = this.held[ch] || 0;
+      for (let i = 0; i < dst.length; i++) {
+        p += 1;
+        if (p >= hold) { p -= hold; h = Math.round(src[i] * inv) * step; }
+        dst[i] = src[i] * (1 - wet) + h * wet;
+      }
+      this.ph[ch] = p; this.held[ch] = h;
+    }
+    return true;
+  }
+}
+registerProcessor('bitcrusher', Bitcrusher);`
+
+async function ensureBitcrusher() {
+  if (audioReady) {
+    if (audioCtx?.state === 'suspended') audioCtx.resume().catch(() => {})
+    return
+  }
+  audioReady = true
+  const AC = window.AudioContext || window.webkitAudioContext
+  if (!AC) return
+  try {
+    audioCtx = new AC()
+    const source = audioCtx.createMediaElementSource(film)
+    const lp = audioCtx.createBiquadFilter()
+    lp.type = 'lowpass'
+    lp.frequency.value = 6200
+    lp.Q.value = .8
+    lp.connect(audioCtx.destination)
+
+    if (audioCtx.audioWorklet) {
+      const url = URL.createObjectURL(new Blob([workletCode], {type: 'application/javascript'}))
+      try {
+        await audioCtx.audioWorklet.addModule(url)
+        const crusher = new AudioWorkletNode(audioCtx, 'bitcrusher')
+        source.connect(crusher)
+        crusher.connect(lp)
+      } catch {
+        // Fallback if worklet blob is blocked
+        const shaper = makeQuantizer(audioCtx)
+        source.connect(shaper)
+        shaper.connect(lp)
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    } else {
+      // Plain HTTP / non-secure LAN fallback: staircase bit-quantizer WaveShaper
+      const shaper = makeQuantizer(audioCtx)
+      source.connect(shaper)
+      shaper.connect(lp)
+    }
+    if (audioCtx.state === 'suspended') await audioCtx.resume()
+  } catch {
+    // Keep clean uncrushed playback if Web Audio is unavailable
+  }
+}
+
+function makeQuantizer(ctx) {
+  const shaper = ctx.createWaveShaper()
+  const n = 2048, curve = new Float32Array(n), levels = Math.pow(2, 6.5) * .5
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1
+    curve[i] = x * .18 + (Math.round(x * levels) / levels) * .82
+  }
+  shaper.curve = curve
+  return shaper
+}
+
 sound.onclick = () => {
   film.muted = !film.muted
   sound.classList.toggle('audible', !film.muted)
   $('#sound span').textContent = film.muted ? 'Unmute' : 'Mute'
+  if (!film.muted) ensureBitcrusher()
   if (film.paused) syncVideo()
 }
 
