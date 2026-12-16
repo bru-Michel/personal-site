@@ -1,0 +1,88 @@
+@font-face { font-family:"Inter Variable"; src:url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2"); font-weight:100 900; font-display:swap }
+:root {
+  --paper:#030315;
+  --ink:#fffef8;
+  --print:#77cfff;
+  --space:clamp(22px,3.65vw,84px);
+  font-family:'Inter Variable', sans-serif;
+  font-weight:550;
+  color:var(--ink);
+  background:var(--paper);
+}
+* { box-sizing:border-box }
+body, h1 { margin:0 }
+body { -webkit-text-size-adjust:100%; text-size-adjust:100%; overflow:hidden; overscroll-behavior:none }
+main { background:var(--paper); height:100vh; height:100dvh; isolation:isolate; position:relative; user-select:none; -webkit-user-select:none; overflow:hidden }
+main::after { position:absolute; inset:0; width:100%; height:100% }
+main::after { content:''; background:linear-gradient(#020211f5,#020211a6 8%,transparent 21%,transparent 76%,#020211bd 91%,#020211f2); pointer-events:none; z-index:1 }
+h1,#photos { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+header,.controls { z-index:2; text-shadow:0 1px 6px #04042177; display:flex; align-items:center; justify-content:space-between; position:absolute; left:max(var(--space),env(safe-area-inset-left)); right:max(var(--space),env(safe-area-inset-right)); top:calc(max(env(safe-area-inset-top), 3.4vh) - 2px); pointer-events:none }
+header > *, .controls > button { pointer-events:auto }
+nav,.signature,button { display:flex; align-items:center }
+.signature { font-size:clamp(20px,1.72vw,34px); letter-spacing:-.065em; font-weight:730; gap:.44em }
+.signature svg { width:1.7em; fill:currentColor; stroke:none }
+nav { gap:clamp(24px,3vw,55px) }
+button { text-shadow:inherit; border:0; background:none; color:inherit; font:inherit; font-size:clamp(14px,1.1vw,20px); letter-spacing:-.035em; padding:0; cursor:pointer; touch-action:manipulation; min-width:44px; min-height:44px; justify-content:center; gap:.6em; -webkit-tap-highlight-color:transparent }
+button:focus-visible,a:focus-visible { outline:2px solid currentColor; outline-offset:5px }
+svg { width:1.4em; fill:none; stroke:currentColor; stroke-width:2; overflow:visible }
+.wave { height:18px; display:flex; gap:2px; align-items:center }
+.wave b { width:2px; height:4px; background:currentColor; animation:wave .7s infinite alternate ease-in-out paused }
+.wave b:nth-child(2n) {height:10px;animation-delay:-.37s}
+.wave b:nth-child(3n) {height:15px;animation-delay:-.21s}
+.wave b:nth-child(5) {height:6px;animation-delay:-.52s}
+.audible .wave b { animation-play-state:running }
+#sound:not(.audible) .wave { position:relative }
+#sound:not(.audible) .wave::after { content:''; position:absolute; top:50%; width:100%; height:1.5px; background:currentColor; box-shadow:0 0 0 1.5px var(--paper); transform:rotate(-40deg) }
+@keyframes wave { to {transform:scaleY(.25)} }
+[hidden] { display:none!important }
+@media(hover:hover) {
+  #sound:hover { opacity:.68 }
+}
+@media(max-width:720px) {
+  .signature { font-size:18px; gap:6px }
+  nav { gap:20px }
+  header { top:max(env(safe-area-inset-top),2.5vh) }
+  .wave {gap:1.5px}
+  #sound {gap:6px}
+}
+@media(max-width:390px) {
+  :root { --space:16px }
+  nav { gap:15px }
+  .signature { font-size:16px }
+  .wave b:nth-child(n+6) { display:none }
+}
+@media(max-height:520px) {
+  header { top:max(4px,env(safe-area-inset-top)) }
+}
+
+#feedback:empty { padding:0 }
+#videoError { position:absolute; z-index:2; top:45%; width:100%; text-align:center; background:var(--paper); padding:12px }
+#retry { display:inline-flex; padding:0 10px; text-decoration:underline; text-underline-offset:3px }
+#feedback { position:absolute; bottom:calc(68px + env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%); width:max-content; max-width:86vw; text-align:center; padding:9px 15px; background:var(--paper); color:var(--ink); font-size:14px; pointer-events:none; z-index:2 }
+
+/* Leave the centre free for the run. The bottom edge stays clear of the home indicator. */
+.controls {
+  top:auto;
+  bottom:max(12px,env(safe-area-inset-bottom));
+  font-size:14px;
+}
+.controls button { gap:6px; font-size:inherit }
+#playback svg { fill:currentColor; stroke:none; width:1.25em; height:1.25em }
+.playing .play, body:not(.playing) .pause { display:none }
+body:not(.playing) .wave b { animation-play-state:paused }
+@media (min-width:961px) and (hover:hover) and (pointer:fine) {
+  .controls:not(:focus-within):not(:hover) #add, .playing .controls:not(:focus-within):not(:hover) #playback {
+    opacity:0;
+    pointer-events:none;
+  }
+  .controls { pointer-events:auto }
+}
+@media(max-height:520px) {
+  .controls { bottom:max(2px,env(safe-area-inset-bottom)) }
+}
+@media(max-width:355px) {
+  .signature svg { display:none }
+}
+@media(prefers-reduced-motion:reduce) {
+  .wave b { animation:none }
+}

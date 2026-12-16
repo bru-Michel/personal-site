@@ -1,0 +1,6 @@
+references/
+node_modules/
+dist/
+/*.jpg
+/*.jpeg
+.DS_Store

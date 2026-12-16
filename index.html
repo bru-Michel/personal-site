@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#030315">
+  <title>Runaway — Brunix Michel</title>
+  <link rel="icon" href="/mark.svg">
+  <style>
+    /* Keep the canvas's default 300×150 size out of layout while CSS loads. */
+    #stage, #art, video { position:absolute; inset:0; width:100%; height:100% }
+    video { opacity:.001; pointer-events:none }
+  </style>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main>
+    <section id="stage" aria-label="Running animation">
+      <h1>Runaway</h1>
+      <video loop playsinline muted preload="auto" aria-hidden="true"></video>
+      <p id="videoError" role="alert" hidden>Playback failed. <button id="retry">Try again</button></p>
+      <canvas id="art" role="img" aria-label="Scrolling song lyrics form Nagara and Mizuho running hand in hand. Photographs emerge from the letters and dissolve."></canvas>
+      <output id="feedback" role="status"></output>
+    </section>
+    <header>
+      <div class="signature">
+        <svg viewBox="0 0 40 32" aria-hidden="true"><use href="./mark.svg#wing"/></svg>
+        Brunix Michel
+      </div>
+      <nav aria-label="Project">
+        <button id="sound"><i class="wave" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b><b></b><b></b></i><span>Unmute</span></button>
+      </nav>
+    </header>
+    <div class="controls">
+      <input id="photos" type="file" multiple tabindex="-1" aria-label="Choose photos" accept="image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif">
+      <button id="add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Add photos</button>
+      <button id="playback">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="play" d="M6 3 21 12 6 21Z"/><path class="pause" d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>
+        <span>Play</span>
+      </button>
+    </div>
+  </main>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
