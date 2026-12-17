@@ -21,11 +21,12 @@
   <main>
     <section id="stage" aria-label="Generative typographic running animation">
       <h1>Runaway</h1>
-      <video loop playsinline muted preload="auto" aria-hidden="true"></video>
+      <video autoplay loop playsinline muted preload="auto" aria-hidden="true"></video>
       <script>
         {
           const v = document.currentScript.previousElementSibling
           const small = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 540px)').matches
+          v.muted = true
           v.src = small ? '/escape-mobile.mp4' : '/escape.mp4'
           if (!/^#blog(\/|$)/.test(location.hash)) v.play().catch(() => {})
         }

@@ -189,9 +189,10 @@ async function playVideo(audible, retry = true) {
         else film.addEventListener('loadeddata', resume, {once: true})
         return
       }
-      updatePlayback()
-      updateSoundUI()
     }
+    if (request !== playRequest) return
+    updatePlayback()
+    updateSoundUI()
     return
   }
 
@@ -202,7 +203,7 @@ async function playVideo(audible, retry = true) {
     film.muted = true
     // Always call play() synchronously inside the gesture so Safari removes
     // its audio gesture restriction even when muted playback is already running.
-    film.play().catch(() => {})
+    film.play().then(updatePlayback).catch(() => {})
     await ensureBitcrusher(navigator.userActivation?.isActive !== false ? 220 : 0)
     if (request !== playRequest || document.hidden || inBlog() || !userWantsSound) return
     if (!output) {
@@ -210,6 +211,8 @@ async function playVideo(audible, retry = true) {
       if (film.volume > .5) {
         pendingUnlock = true
         fadeAudioTo(0, 0)
+        if (film.paused) film.play().then(updatePlayback).catch(updatePlayback)
+        updatePlayback()
         updateSoundUI()
         return
       }
@@ -239,9 +242,11 @@ async function playVideo(audible, retry = true) {
   }
   if (request !== playRequest || document.hidden || inBlog() || !userWantsSound) {
     fadeAudioTo(0, 0)
+    updatePlayback()
     updateSoundUI()
     return
   }
+  updatePlayback()
   updateSoundUI()
   fadeAudioTo(1, 2500)
 }
@@ -824,6 +829,7 @@ const preferredSource = film.getAttribute('src') || (
   if (film.getAttribute('src') !== preferredSource) film.src = preferredSource
   if (route) applyRoute(route, {instant: true})
   else syncVideo()
+  updatePlayback()
   document.documentElement.classList.remove('boot-blog')
 }
 
