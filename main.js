@@ -203,7 +203,7 @@ async function playVideo(audible, retry = true) {
     // Always call play() synchronously inside the gesture so Safari removes
     // its audio gesture restriction even when muted playback is already running.
     film.play().catch(() => {})
-    await ensureBitcrusher(220)
+    await ensureBitcrusher(navigator.userActivation?.isActive !== false ? 220 : 0)
     if (request !== playRequest || document.hidden || inBlog() || !userWantsSound) return
     if (!output) {
       film.volume = NORMAL_VOL * LOW_VOL
@@ -809,25 +809,41 @@ window.addEventListener('blur', () => {
 })
 
 // Pick once so rotating the device never reloads the movie or restarts audio.
-const preferredSource = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 540px)').matches
-  ? '/escape-mobile.mp4' : '/escape.mp4'
+const preferredSource = film.getAttribute('src') || (
+  matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 540px)').matches
+    ? '/escape-mobile.mp4' : '/escape.mp4'
+)
 
 // Arriving on #blog or #blog/<slug> opens there with the paper already down and music off.
 {
   const route = readRoute()
   const back = history.state?.route === route ? history.state.back ?? null : null
   history.replaceState({route, back}, '', urlFor(route))
-  // Start silent before assigning a source; playVideo() connects gain before unmuting.
+  // Start silent before syncing; keep the already-started network request intact.
   applyAudioLevel(0)
-  film.src = preferredSource
+  if (film.getAttribute('src') !== preferredSource) film.src = preferredSource
   if (route) applyRoute(route, {instant: true})
   else syncVideo()
   document.documentElement.classList.remove('boot-blog')
 }
 
-loadCollection().then(photos => {
-  if (!photos.length) return
-  setAlbum(photos, t)
-  paint(t)
-  scheduleLoop()
-})
+// Defer the 12 hover-memory photos until the running video is playing (or first
+// touch/pointer interaction) so they never compete with initial video startup on mobile.
+let albumStarted = false
+function startAlbum() {
+  if (albumStarted) return
+  albumStarted = true
+  loadCollection().then(photos => {
+    if (!photos.length) return
+    setAlbum(photos, t)
+    paint(t)
+    scheduleLoop()
+  })
+}
+if (film.readyState >= film.HAVE_CURRENT_DATA) startAlbum()
+else {
+  film.addEventListener('playing', startAlbum, {once: true})
+  film.addEventListener('canplay', startAlbum, {once: true})
+  window.addEventListener('pointerdown', startAlbum, {once: true, passive: true})
+  setTimeout(startAlbum, 1500)
+}

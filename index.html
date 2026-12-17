@@ -7,6 +7,7 @@
   <title>Runaway — Brunix Michel</title>
   <link rel="icon" href="/mark.svg">
   <link rel="preload" href="/fonts/bitcount-grid-single-500.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/opening.webp" as="image" fetchpriority="high">
   <!-- Opening straight into the blog: keep the runners hidden until the paper is down. -->
   <script>if (/^#blog(\/|$)/.test(location.hash)) document.documentElement.classList.add('boot-blog')</script>
   <style>
@@ -20,7 +21,15 @@
   <main>
     <section id="stage" aria-label="Generative typographic running animation">
       <h1>Runaway</h1>
-      <video loop playsinline preload="auto" aria-hidden="true"></video>
+      <video loop playsinline muted preload="auto" aria-hidden="true"></video>
+      <script>
+        {
+          const v = document.currentScript.previousElementSibling
+          const small = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 540px)').matches
+          v.src = small ? '/escape-mobile.mp4' : '/escape.mp4'
+          if (!/^#blog(\/|$)/.test(location.hash)) v.play().catch(() => {})
+        }
+      </script>
       <p id="videoError" role="alert" hidden>Playback failed. <button id="retry">Try again</button></p>
       <canvas id="art" role="img" aria-label="Generative text-matrix animation on stark white paper: song lyrics, punched typographic blocks, micro-text stippling, color accents, and sweeping Bezier threads form Nagara and Mizuho running hand in hand."></canvas>
     </section>
