@@ -72,7 +72,7 @@ export function createFrameStream(url, { onFirstFrame, onProgress, onComplete, o
       controller = new AbortController()
       frames = null
       Object.assign(stream, {
-        width: 320, height: 180, fps: 24, frameCount: 0, duration: 28,
+        width: 480, height: 270, fps: 24, frameCount: 0, duration: 28,
         loadedFrames: 0, complete: false, error: null,
       })
       load(controller.signal)

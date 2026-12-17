@@ -12,8 +12,8 @@ if (!input) {
 }
 const framesPath = projectFile('public/runaway-frames.rny')
 const audioPath = projectFile('public/escape-audio.m4a')
-const width = 320, height = 180, fps = 24
-const stride = width * 3 * 3 // Three source pixels per cell, three bytes per pixel.
+const width = 480, height = 270, fps = 24
+const stride = width * 2 * 3 // Two source pixels per cell, three bytes per pixel.
 
 function smooth(a, b, value) {
   const x = Math.max(0, Math.min(1, (value - a) / (b - a)))
@@ -22,10 +22,10 @@ function smooth(a, b, value) {
 
 // Key each full-resolution pixel before averaging to keep sky out of edge luminance.
 function classify(rgb, start) {
-  let fgSum = 0, fgCnt = 0, fgLumSum = 0, warmSum = 0, warmMax = 0
-  for (let y = 0; y < 3; y++) {
+  let fgSum = 0, fgCnt = 0, fgLumSum = 0, warmSum = 0
+  for (let y = 0; y < 2; y++) {
     let p = start + y * stride
-    for (let x = 0; x < 3; x++, p += 3) {
+    for (let x = 0; x < 2; x++, p += 3) {
       const R = rgb[p], G = rgb[p + 1], B = rgb[p + 2]
       const blueKey = B - Math.max(R, G * .74)
       const isDarkNavySky = B > R * 1.55 + 14 && B > G * 1.32 + 10 && B - R > 26 && R < 44 && G < 54
@@ -36,11 +36,10 @@ function classify(rgb, start) {
       fgLumSum += (.25 * R + .57 * G + .18 * B) / 255
       const warm = R > G && G > B ? smooth(62, 120, R - B) * smooth(108, 178, R) : 0
       warmSum += warm
-      warmMax = Math.max(warmMax, warm)
     }
   }
-  if (fgSum / 9 < .4 || !fgCnt) return 0
-  if (warmSum / fgCnt >= .16 || warmMax >= .42) return 15
+  if (fgSum / 4 < .4 || !fgCnt) return 0
+  if (warmSum / fgCnt >= .18) return 15
   const luma = fgLumSum / fgCnt
   return Math.min(13, Math.max(0, Math.round(luma * 13))) + 1
 }
@@ -50,8 +49,8 @@ function packFrame(rgb) {
   let i = 0
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x += 2) {
-      const p = y * 3 * stride + x * 9
-      packed[i++] = (classify(rgb, p) << 4) | classify(rgb, p + 9)
+      const p = y * 2 * stride + x * 6
+      packed[i++] = (classify(rgb, p) << 4) | classify(rgb, p + 6)
     }
   }
   return packed
@@ -59,7 +58,7 @@ function packFrame(rgb) {
 
 async function readFrames(stdout) {
   const frames = []
-  const rgb = Buffer.alloc(stride * height * 3)
+  const rgb = Buffer.alloc(stride * height * 2)
   let filled = 0
   for await (const chunk of stdout) {
     let offset = 0
