@@ -46,16 +46,18 @@ export function initSignature() {
   }
 
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+  const CYCLE_MS = 15000
   let cleanup = null
   let loopTimer = 0
   let lastStyle = ''
+  let cycleStart = performance.now()
 
   function reset() {
     cleanup?.()
     cleanup = null
   }
 
-  function glitch() {
+  function glitch(intensity = 0) {
     reset()
     // Avoid repeating the same glitch style twice in a row so every burst feels fresh.
     let style = pick(STYLES)
@@ -66,7 +68,8 @@ export function initSignature() {
     const timers = []
     const slots = [...name.children].filter(slot => slot.textContent !== ' ')
     const selected = []
-    const count = range(2, 4)
+    const maxCount = intensity > .6 ? 6 : 4
+    const count = range(2, maxCount)
     while (selected.length < count && slots.length) {
       selected.push(...slots.splice(range(0, slots.length - 1), 1))
     }
@@ -84,13 +87,14 @@ export function initSignature() {
       selected.forEach(slot => slot.classList.remove('replace'))
     }
 
-    let duration = range(190, 330)
+    const speed = 1 - intensity * .48
+    let duration = Math.round(range(190, 330) * speed)
     if (style === 'xray-slice') {
       const strip = overlay(name, 'negative')
       for (const slot of name.querySelectorAll(':scope > .ch')) {
         strip.append(slot.cloneNode(true))
       }
-      duration = range(280, 420)
+      duration = Math.round(range(280, 420) * speed)
       if (!reduced.matches) {
         later(() => { strip.style.clipPath = 'inset(52% 0 26%)' }, duration * .35)
         later(() => { strip.style.clipPath = 'inset(27% 0 57%)' }, duration * .72)
@@ -150,27 +154,37 @@ export function initSignature() {
     reset()
   }
 
-  function scheduleNext(delay = range(2400, 4900)) {
+  function cycleRamp() {
+    const u = ((performance.now() - cycleStart) % CYCLE_MS) / CYCLE_MS
+    return Math.pow(u, 1.65)
+  }
+
+  function scheduleNext(firstDelay) {
     clearTimeout(loopTimer)
     if (reduced.matches || document.hidden) return
+    const ramp = cycleRamp()
+    const delay = firstDelay ?? Math.round(range(540, 920) * (1 - ramp * .76))
     loopTimer = setTimeout(() => {
       loopTimer = 0
       if (reduced.matches || document.hidden) return
-      glitch()
+      const cur = cycleRamp()
+      const chance = .11 + cur * .81
+      if (Math.random() < chance) glitch(cur)
       scheduleNext()
     }, delay)
   }
 
   function sync() {
     stopLoop()
+    cycleStart = performance.now()
     if (!reduced.matches && !document.hidden) {
-      scheduleNext(range(1400, 2600))
+      scheduleNext(range(650, 1200))
     }
   }
 
-  // Trigger a fresh random glitch on hover or tap on the wordmark.
-  sig.addEventListener('pointerenter', () => {
-    if (!reduced.matches) glitch()
+  // Trigger a fresh random glitch on wordmark hover or click.
+  sig.addEventListener('pointerenter', event => {
+    if (!reduced.matches && event.pointerType !== 'touch') glitch()
   })
   sig.addEventListener('click', () => {
     glitch()

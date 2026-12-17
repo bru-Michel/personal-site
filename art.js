@@ -7,8 +7,15 @@ const video = document.querySelector('video')
 const ctx = stage.getContext('2d', {alpha: false})
 const sampler = document.createElement('canvas').getContext('2d', {willReadFrequently: true})
 
+// An opaque canvas starts black and resets to black whenever its dimensions change.
+function clearPaper() {
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, stage.width, stage.height)
+}
+clearPaper()
+
 const opening = new Image()
-opening.onload = () => { if (video.readyState < 2) paint(0) }
+opening.onload = () => { if (!painted) paint(lastPaint) }
 opening.src = '/opening.webp'
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
@@ -75,8 +82,9 @@ const T_GHOST_DASH = 15
 
 const TOKEN_ASCII = [' ', '█', '◉', '▣', '▓', '▒', '■', '◆', '●', 'A', 'a', '+', '—', '.', '+', '-']
 
-let width = 0, height = 0, scale = 1, album = [], lastPaint = 0, lastStepNow = 0
+let width = 0, height = 0, scale = 1, album = [], lastPaint = 0, lastStepNow = 0, painted = false
 let frameWidth = 0, frameHeight = 0, frameX = 0, frameY = 0
+let phonePortrait = false
 let cell = 13, cols = 0, rows = 0, offX = 0, offY = 0
 let sampW = 0, sampH = 0
 let cachedSource = null, cachedTime = -1
@@ -96,12 +104,11 @@ let atlas = null
 let photoIdxA = 0, photoIdxB = 0, photoMix = 1, photoFadeStart = -99, photoFadeDur = 1.4
 let nextAutoSwitch = 14, idleHandle = 0
 
-// Interactive pointer, character-only hover inversion & acceleration-gated sand-sift state
+// Interactive pointer & acceleration-gated sand-sift state
 let ptrX = -999, ptrY = -999, ptrPrevX = -999, ptrPrevY = -999
 let ptrVX = 0, ptrVY = 0, ptrSpeed = 0, ptrActive = false, ptrPresence = 0, ptrIsTouch = false
 let glowX = -999, glowY = -999, glowPresence = 0
 let siftEnergy = 0, stillTime = 0, sandEnergy = 0
-let inverted = false, invertHold = 0
 let userInteracted = false
 
 const clamp = x => Math.max(0, Math.min(1, x))
@@ -194,7 +201,7 @@ function buildAtlas() {
   g.fillRect(tile * 7, Math.round(cy(0) - lw * .5), tile, lw)
 
   // Row 1: PUNCH_CHAR (jet-black block with crisp knocked-out WHITE song lyric character)
-  const punchSize = Math.round(tile * .72)
+  const punchSize = Math.max(6, Math.round(tile * .75))
   g.font = `780 ${punchSize}px "Inter Variable", sans-serif`
   for (let i = 0; i < nChars; i++) {
     g.fillStyle = '#060608'
@@ -204,24 +211,25 @@ function buildAtlas() {
   }
 
   // Row 2: STIPPLE (16 dense microscopic lyric-text clusters — 100% built from tiny characters!)
-  const microSize = Math.max(4, Math.round(tile * .30))
+  const microSize = Math.max(3, Math.round(tile * .31))
   g.font = `820 ${microSize}px "Inter Variable", sans-serif`
   g.fillStyle = '#060608'
+  const baseCount = Math.max(10, Math.min(24, Math.round(tile * 1.15)))
   for (let v = 0; v < nStipple; v++) {
     const ox = v * tile, oy = 2 * tile
-    const count = 24 + ((v * 5) % 10)
+    const count = baseCount + ((v * 3) % 6)
     for (let k = 0; k < count; k++) {
       const rx = hash3(v + 1, k * 3.1, 1.7)
       const ry = hash3(v + 1, k * 5.7, 9.3)
-      const px = ox + 1.4 + rx * (tile - 2.8)
-      const py = oy + 1.4 + ry * (tile - 2.8)
+      const px = ox + 1.1 + rx * (tile - 2.2)
+      const py = oy + 1.1 + ry * (tile - 2.2)
       const ch = MICRO_CHARS[(v * 7 + k * 3) % MICRO_CHARS.length]
       g.fillText(ch, px, py)
     }
   }
 
   // Row 3: CHAR_BOLD (jet-black Inter 760)
-  const boldSize = Math.round(tile * .75)
+  const boldSize = Math.max(6, Math.round(tile * .78))
   g.font = `760 ${boldSize}px "Inter Variable", sans-serif`
   g.fillStyle = '#070709'
   for (let i = 0; i < nChars; i++) {
@@ -229,7 +237,7 @@ function buildAtlas() {
   }
 
   // Row 4: CHAR_REG (jet-black Inter 540 — clean Swiss weight matching + and —)
-  const regSize = Math.round(tile * .72)
+  const regSize = Math.max(6, Math.round(tile * .75))
   g.font = `540 ${regSize}px "Inter Variable", sans-serif`
   g.fillStyle = '#08080c'
   for (let i = 0; i < nChars; i++) {
@@ -317,40 +325,46 @@ export function setPointer(x, y, active, isTouch = false) {
 }
 
 export function isMeshActive() {
-  return ptrActive || ptrPresence > .005 || glowPresence > .005 || sandEnergy > .004 ||
-    inverted || invertHold > 0 || (photoMix < 1)
+  return ptrActive || ptrPresence > .005 || glowPresence > .005 || sandEnergy > .004 || (photoMix < 1)
 }
 
 export function resize() {
   const w = stageBox.clientWidth, h = stageBox.clientHeight
-  const ratio = Math.min(devicePixelRatio, 2, 1920 / Math.max(w, h))
+  const ratio = Math.min(devicePixelRatio, 2, 2560 / Math.max(w, h))
   if (!w || !h || (width === w && height === h && scale === ratio)) return false
   width = w
   height = h
   scale = ratio
   stage.width = Math.round(w * ratio)
   stage.height = Math.round(h * ratio)
+  clearPaper()
 
   const portrait = h > w
+  phonePortrait = portrait && w <= 760
   const small = w <= 760 || h < 540
-  // Bold graphic cell pitch matching the reference pin's ~45-65 cell silhouette density.
-  cell = small ? (portrait ? 8 : 10) : Math.max(12, Math.min(14, Math.round(Math.min(w, h) / 68)))
+  // Higher-resolution typographic grid (~70-85 cells across Nagara & Mizuho).
+  cell = small ? (portrait ? 5 : 7) : Math.max(8, Math.min(10, Math.round(Math.min(w, h) / 102)))
   cols = Math.ceil(w / cell)
   rows = Math.ceil(h / cell)
   offX = Math.floor((w - cols * cell) * .5)
   offY = Math.floor((h - rows * cell) * .5)
 
-  // Heroic framing with generous stark white gallery margins around Nagara & Mizuho.
-  frameWidth = portrait
-    ? Math.min(h * 16 / 9, w / .58)
-    : Math.min(h * 16 / 9 * .96, w * 1.06)
-  frameHeight = frameWidth * 9 / 16
+  const heightRatio = phonePortrait ? 1.2 : 9 / 16
+  if (phonePortrait) {
+    // A taller sampling window leaves room for the diagonal overhead shot.
+    frameWidth = Math.min(w, h * .7)
+  } else {
+    frameWidth = portrait
+      ? Math.min(h * 16 / 9, w / .58)
+      : Math.min(h * 16 / 9 * .96, w * 1.06)
+  }
+  frameHeight = frameWidth * heightRatio
   frameX = (w - frameWidth) * .5
   frameY = portrait ? (h - frameHeight) * .52 : (h - frameHeight) * .5
 
   // 2x supersampled video sampler so thin features (cord, eyes, hands) stay crisp.
-  sampW = Math.max(64, Math.min(360, Math.round(frameWidth / (cell * .5))))
-  sampH = Math.max(36, Math.round(sampW * 9 / 16))
+  sampW = Math.max(96, Math.min(560, Math.round(frameWidth / (cell * .5))))
+  sampH = Math.max(36, Math.round(sampW * heightRatio))
   sampler.canvas.width = sampW
   sampler.canvas.height = sampH
 
@@ -378,7 +392,8 @@ export function resize() {
   for (let r = 0; r < rows; r++) {
     rowPhase[r] = Math.floor(hash2(r * 13.7, 4.1) * TAPE_LEN)
     // Group into clean 2-3 row Swiss ribbons: readable lyric rows, + crosshair grids, — scanlines.
-    const band = Math.floor(r / 2)
+    const bandRows = Math.max(2, Math.round(26 / cell))
+    const band = Math.floor(r / bandRows)
     const rn = hash2(band * 7.3, 2.9)
     rowStyle[r] = rn < .44 ? 0 : rn < .76 ? 1 : 2 // 0: lyric run, 1: + grid, 2: — scanline band
   }
@@ -392,6 +407,7 @@ export function resize() {
 
   cachedSource = null
   cachedTime = -1
+  painted = false
   buildAtlas()
   return true
 }
@@ -402,11 +418,53 @@ document.fonts?.addEventListener('loadingdone', () => {
   paint(lastPaint)
 })
 
+// Follow the three camera moves in the 28s loop, in 640x360 source coordinates.
+// Change angles only in the dissolves so the crop never follows individual strides.
+function drawPhoneFrame(source, time) {
+  let span, centerX, angle = 0
+  if (time >= 4.65 && time < 13.8) {
+    // Tilt the overhead view to fit both outstretched arms along the diagonal.
+    const progress = (time - 4.65) / (13.8 - 4.65)
+    span = 374 - 24 * progress
+    centerX = 332 - 8 * progress
+    angle = -20 * Math.PI / 180
+  } else if (time >= 13.8 && time < 23.55) {
+    // Leave space for the swinging cord as the rear view recedes.
+    span = 428 - 15 * (time - 14)
+    centerX = 320
+  } else {
+    // Side view straddles the loop point. Match the still at time zero.
+    const offset = time >= 23.55 ? time - 28 : time
+    span = 326 - Math.abs(offset) * 10
+    centerX = 336 - offset * 3.5
+  }
+  sampler.save()
+  sampler.translate(sampW / 2, sampH / 2)
+  sampler.rotate(angle)
+  sampler.scale(sampW / span, sampW / span)
+  sampler.drawImage(source, -centerX, -180, 640, 360)
+  sampler.restore()
+}
+
 // Downsample the running video onto the semantic text-grid cells with clean blue-key
 // separation (immune to dark-navy sky corners) and camera-cut detection (zero ghost trails).
-function sampleVideoGrid(source, isTimeJump) {
-  sampler.drawImage(source, 0, 0, sampW, sampH)
+function sampleVideoGrid(source, time) {
+  if (source === cachedSource && time === cachedTime) return true
+  sampler.clearRect(0, 0, sampW, sampH)
+  if (phonePortrait) drawPhoneFrame(source, time)
+  else sampler.drawImage(source, 0, 0, sampW, sampH)
   const px = sampler.getImageData(0, 0, sampW, sampH).data
+
+  // A decoder can report current data but draw nothing or solid black. Every
+  // real frame has blue sky, even in the dissolves. Retry blanks next paint.
+  let hasSky = false
+  for (let p = 0; p < px.length; p += 4 * 37) {
+    if (px[p + 2] > px[p] + 30) { hasSky = true; break }
+  }
+  if (!hasSky) return false
+  const isTimeJump = source !== cachedSource || Math.abs(time - cachedTime) > .25
+  cachedSource = source
+  cachedTime = time
 
   prevFgBuf.set(fgBuf)
   fgBuf.fill(0)
@@ -438,13 +496,14 @@ function sampleVideoGrid(source, isTimeJump) {
       for (let yy = y0; yy <= y1; yy++) {
         let p = (yy * sampW + x0) * 4
         for (let xx = x0; xx <= x1; xx++, p += 4) {
+          total++
+          if (!px[p + 3]) continue // Outside the rotated portrait frame.
           const R = px[p], G = px[p + 1], B = px[p + 2]
           const light = (.25 * R + .57 * G + .18 * B) / 255
           const blueKey = B - Math.max(R, G * .74)
           // Reject pure saturated dark-cobalt sky corners while keeping Nagara's charcoal-navy blazer intact.
           const isDarkNavySky = B > R * 1.55 + 14 && B > G * 1.32 + 10 && (B - R) > 26 && R < 44 && G < 54
           const fg = isDarkNavySky ? 0 : 1 - smooth(20, 44, blueKey) * smooth(30, 52, B)
-          total++
           fgSum += fg
           if (fg >= .46) {
             fgCnt++
@@ -499,6 +558,7 @@ function sampleVideoGrid(source, isTimeJump) {
       }
     }
   }
+  return true
 }
 
 // Step acceleration-gated sand-sifting hover field.
@@ -581,32 +641,6 @@ function stepDynamics(t) {
     stillTime += dt
     siftEnergy = Math.max(0, siftEnergy * Math.exp(-1.5 * dt))
   }
-
-  // Detect cursor hovering directly over the running characters (3x3 cell neighborhood + 120ms hysteresis
-  // so small gaps between limbs never chatter) and toggle crisp character-only negative inversion.
-  let overRunner = false
-  if (ptrActive && cols > 0 && rows > 0) {
-    const pc = Math.floor((ptrX - offX) / cell)
-    const pr = Math.floor((ptrY - offY) / cell)
-    for (let dr = -1; dr <= 1 && !overRunner; dr++) {
-      const rr = pr + dr
-      if (rr < 0 || rr >= rows) continue
-      const ro = rr * cols
-      for (let dc = -1; dc <= 1; dc++) {
-        const cc = pc + dc
-        if (cc >= 0 && cc < cols && fgBuf[ro + cc] >= .34) {
-          overRunner = true
-          break
-        }
-      }
-    }
-  }
-  if (overRunner) {
-    invertHold = .12
-  } else if (invertHold > 0) {
-    invertHold = Math.max(0, invertHold - dt)
-  }
-  inverted = overRunner || invertHold > 0
 
   // Update per-cell sand-sifting reveal & critically damped displacement field.
   const maxR = Math.min(width, height) * (small ? .26 : .22)
@@ -702,12 +736,11 @@ function compileTextMatrix(t) {
   // Single cohesive gentle reading flow left-to-right so song phrases read naturally.
   const scrollCells = Math.floor(t * 2.0)
   const slowTick = Math.floor(t * .65)
-  const fieldA = album.length ? memoryField(album[photoIdxA % album.length]) : null
-  const fieldB = album.length ? memoryField(album[photoIdxB % album.length]) : null
   const hasGlow = glowPresence > .01
-  const hasSand = sandEnergy > .01 && fieldA
+  const hasSand = sandEnergy > .01 && album.length > 0
   const glowR = Math.min(width, height) * (width <= 760 ? .22 : .16)
   const glowR2 = glowR * glowR
+  const nf = cell / 13
 
   for (let r = 0; r < rows; r++) {
     const ro = r * cols
@@ -746,8 +779,8 @@ function compileTextMatrix(t) {
         }
 
         // Coherent spatial fields (exact Daniel Shubin clustering — never random salt-and-pepper)
-        const pocket = noise2(c * .16, r * .16, 1.2 + Math.floor(t * .2) * .08)
-        const chroma = noise2(c * .24 + 11.4, r * .24 - 6.2, 3.7 + slowTick * .05)
+        const pocket = noise2(c * .16 * nf, r * .16 * nf, 1.2 + Math.floor(t * .2) * .08)
+        const chroma = noise2(c * .24 * nf + 11.4, r * .24 * nf - 6.2, 3.7 + slowTick * .05)
 
         // Band 0: Deepest ink core (hair, pants, dark skirts, vests)
         if (dark >= .82) {
@@ -845,61 +878,9 @@ function compileTextMatrix(t) {
       }
 
       // === LAYER 2: PRISTINE STARK WHITE GALLERY GROUND ===
-      // 2a. Accelerated sand-sift hover unveils the hidden memory photo in the EXACT Shubin text grammar!
-      if (hasSand) {
-        const rev = revBuf[i]
-        const edgeRev = rev + (g - .5) * .22 * (1 - smooth(.42, .85, rev))
-        if (edgeRev > .14) {
-          const u = px / width, v = py / height
-          const [uA, vA] = coverUV(u, v, fieldA.aspect)
-          sampleMemoryField(fieldA, uA, vA, memSampleA)
-          let mLuma = memSampleA.luma, mGrad = memSampleA.grad
-          if (fieldB && fieldB !== fieldA && photoMix > .01) {
-            const [uB, vB] = coverUV(u, v, fieldB.aspect)
-            sampleMemoryField(fieldB, uB, vB, memSampleB)
-            mLuma = mLuma + (memSampleB.luma - mLuma) * photoMix
-            mGrad = mGrad + (memSampleB.grad - mGrad) * photoMix
-          }
-          const mDark = (1 - mLuma) * smooth(.12, .54, edgeRev)
-          const mPocket = noise2(c * .18 + 5, r * .18 + 2, 7.1)
-          const mChroma = noise2(c * .24 - 3, r * .24 + 8, 4.4)
-
-          if (mDark >= .72) {
-            tokBuf[i] = mPocket > .55 ? (h < .60 ? T_PUNCH_DOT : (charIdx >= 0 ? T_PUNCH_CHAR : T_PUNCH_DOT)) : T_SOLID
-          } else if (mDark >= .52) {
-            if (mChroma > .56 && mGrad > .09) {
-              tokBuf[i] = T_COLOR
-              colBuf[i] = Math.floor(h * SHUBIN_PALETTE.length) % SHUBIN_PALETTE.length
-            } else if (mPocket > .48) {
-              tokBuf[i] = h < .55 ? T_PUNCH_DOT : T_STIPPLE
-              colBuf[i] = Math.floor(h * 16) & 15
-            } else {
-              tokBuf[i] = T_STIPPLE
-              colBuf[i] = Math.floor(h * 16) & 15
-            }
-          } else if (mDark >= .34) {
-            if (mChroma > .64 && mGrad > .12) {
-              tokBuf[i] = T_COLOR
-              colBuf[i] = Math.floor(h * SHUBIN_PALETTE.length) % SHUBIN_PALETTE.length
-            } else if (h < .46) {
-              tokBuf[i] = T_DOT
-            } else {
-              tokBuf[i] = charIdx >= 0 ? T_LYRIC_BOLD : T_DOT
-            }
-          } else if (mDark >= .16 || mGrad > .20) {
-            if (rStyle === 0 && charIdx >= 0) tokBuf[i] = T_LYRIC
-            else if (rStyle === 2) tokBuf[i] = T_DASH
-            else tokBuf[i] = charIdx >= 0 && h > .56 ? T_LYRIC : T_PLUS
-          } else if (edgeRev < .42 && charIdx >= 0 && h > .50) {
-            tokBuf[i] = T_GHOST_LYRIC
-            alphaBuf[i] = smooth(.14, .40, edgeRev)
-          }
-          if (tokBuf[i] !== T_EMPTY) {
-            alphaBuf[i] = Math.min(alphaBuf[i], smooth(.14, .46, edgeRev))
-            continue
-          }
-        }
-      }
+      // 2a. Sand-sift memory photos now render as pure 45° halftone dots in renderTextMatrix();
+      // skip slow-hover text inside the active halftone bloom so the dot screen stays crisp.
+      if (hasSand && revBuf[i] > .16) continue
 
       // 2b. Slow cursor hover gently surfaces hidden song lyrics & +/— marks on the white paper.
       if (hasGlow) {
@@ -935,6 +916,32 @@ function compileTextMatrix(t) {
   }
 }
 
+// An invisible card behind the name and the about/blog tree: halftone dots shrink to
+// nothing as they approach it, so the navigation never sits on a dot screen. Read
+// per frame because the canvas is scaled and moved while About opens and closes.
+const shieldEls = document.querySelectorAll('.signature, .tree')
+function shieldCard() {
+  const box = stage.getBoundingClientRect()
+  if (!box.width || !box.height) return null
+  let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity
+  for (const el of shieldEls) {
+    const rc = el.getBoundingClientRect()
+    if (!rc.width || !rc.height) continue
+    l = Math.min(l, rc.left)
+    t = Math.min(t, rc.top)
+    r = Math.max(r, rc.right)
+    b = Math.max(b, rc.bottom)
+  }
+  if (r <= l) return null
+  // Screen pixels to canvas pixels; padding and feather stay constant on screen.
+  const k = width / box.width
+  return {
+    x0: (l - box.left) * k, x1: (r - box.left) * k,
+    y0: (t - box.top) * (height / box.height), y1: (b - box.top) * (height / box.height),
+    pad: 10 * k, feather: 30 * k,
+  }
+}
+
 // Render the compiled text matrix in two clean depth passes so mouse hover & sand-sifted
 // background photos always stay strictly BEHIND Nagara & Mizuho (zero bleed onto the runners).
 function renderTextMatrix() {
@@ -947,14 +954,13 @@ function renderTextMatrix() {
 
   // Pure stark gallery white paper (#ffffff)
   ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, stage.width, stage.height)
+  clearPaper()
 
   ctx.imageSmoothingEnabled = false
   let curAlpha = 1
   ctx.globalAlpha = 1
 
-  const colFontSize = Math.round(drawSize * .66)
+  const colFontSize = Math.max(6, Math.round(drawSize * .70))
   let colFontReady = false
 
   function drawCell(i, dx, dy) {
@@ -1001,7 +1007,89 @@ function renderTextMatrix() {
     }
   }
 
-  // Pass 1: Background layer (slow-hover lyrics, sand-sifted memory photo, subtle motion wake).
+  // Pass 0: Pure 45° monochrome ink halftone dot screen for sand-sifted background memory photos.
+  if (sandEnergy > .005 && album.length) {
+    const fieldA = memoryField(album[photoIdxA % album.length])
+    const fieldB = memoryField(album[photoIdxB % album.length])
+    if (fieldA) {
+      const pitch = width <= 760 ? 6.5 : 10.5
+      const ca = Math.SQRT1_2, sa = Math.SQRT1_2
+      const diag = Math.hypot(width, height)
+      const steps = Math.ceil(diag / pitch) + 2
+      const cx0 = width * .5, cy0 = height * .5
+      const maxR = pitch * scale * .54
+      const blendB = fieldB && fieldB !== fieldA && photoMix > .01
+      const card = shieldCard()
+
+      ctx.fillStyle = '#070709'
+      ctx.globalAlpha = .94
+      ctx.beginPath()
+      for (let gy = -steps; gy <= steps; gy++) {
+        for (let gx = -steps; gx <= steps; gx++) {
+          const sx = gx * pitch, sy = gy * pitch
+          const bx = cx0 + sx * ca - sy * sa
+          const by = cy0 + sx * sa + sy * ca
+          if (bx < -pitch || bx > width + pitch || by < -pitch || by > height + pitch) continue
+          const c = Math.floor((bx - offX) / cell)
+          const r = Math.floor((by - offY) / cell)
+          if (c < 0 || c >= cols || r < 0 || r >= rows) continue
+          const idx = r * cols + c
+          const rev = revBuf[idx]
+          if (rev <= .04) continue
+          const edgeRev = rev + (grainBuf[idx] - .5) * .20 * (1 - smooth(.40, .86, rev))
+          if (edgeRev <= .08) continue
+
+          // Smooth optical halftone blend around Nagara & Mizuho so dots taper cleanly instead of hard-clipping.
+          let minD2 = 16
+          const r0 = Math.max(0, r - 3), r1 = Math.min(rows - 1, r + 3)
+          const c0 = Math.max(0, c - 3), c1 = Math.min(cols - 1, c + 3)
+          for (let rr = r0; rr <= r1; rr++) {
+            const ro = rr * cols
+            const dyc = rr - r
+            for (let cc = c0; cc <= c1; cc++) {
+              if (fgBuf[ro + cc] >= .36) {
+                const dxc = cc - c
+                const d2 = dxc * dxc + dyc * dyc
+                if (d2 < minD2) minD2 = d2
+              }
+            }
+          }
+          let runnerBlend = smooth(.6, 3.1, Math.sqrt(minD2))
+          if (card) {
+            const px = bx + dispXBuf[idx], py = by + dispYBuf[idx]
+            const qx = Math.max(card.x0 - px, 0, px - card.x1)
+            const qy = Math.max(card.y0 - py, 0, py - card.y1)
+            runnerBlend *= smooth(card.pad, card.pad + card.feather, Math.hypot(qx, qy))
+          }
+          if (runnerBlend <= .02) continue
+
+          const u = bx / width, v = by / height
+          const [uA, vA] = coverUV(u, v, fieldA.aspect)
+          sampleMemoryField(fieldA, uA, vA, memSampleA)
+          let mLuma = memSampleA.luma
+          if (blendB) {
+            const [uB, vB] = coverUV(u, v, fieldB.aspect)
+            sampleMemoryField(fieldB, uB, vB, memSampleB)
+            mLuma += (memSampleB.luma - mLuma) * photoMix
+          }
+          const stretched = clamp((mLuma - .08) / .84)
+          const dark = (1 - stretched) * smooth(.08, .50, edgeRev) * runnerBlend
+          const rad = Math.sqrt(dark) * maxR
+          if (rad > .55) {
+            const dx = (bx + dispXBuf[idx]) * scale
+            const dy = (by + dispYBuf[idx]) * scale
+            ctx.moveTo(dx + rad, dy)
+            ctx.arc(dx, dy, rad, 0, Math.PI * 2)
+          }
+        }
+      }
+      ctx.fill()
+      ctx.globalAlpha = 1
+      curAlpha = 1
+    }
+  }
+
+  // Pass 1: Background layer (slow-hover lyrics, subtle motion wake).
   for (let r = 0; r < rows; r++) {
     const ro = r * cols
     const baseY = oy + r * drawSize
@@ -1012,7 +1100,7 @@ function renderTextMatrix() {
     }
   }
 
-  // Occlude any displaced background tiles behind the runners' bright shirts/faces with clean white paper.
+  // Keep bright shirt/face interiors clean white without any outer cutout border.
   if (sandEnergy > .005 || glowPresence > .01) {
     if (curAlpha !== 1) { ctx.globalAlpha = 1; curAlpha = 1 }
     ctx.fillStyle = '#ffffff'
@@ -1040,48 +1128,6 @@ function renderTextMatrix() {
 
   ctx.globalAlpha = 1
   ctx.imageSmoothingEnabled = true
-
-  // Invert ONLY the running characters' cells when hovering over them (page paper & header stay white).
-  // Exact non-overlapping integer cell bounds prevent double-inversion on seams.
-  if (inverted) {
-    ctx.globalCompositeOperation = 'difference'
-    ctx.fillStyle = '#ffffff'
-    for (let r = 0; r < rows; r++) {
-      const ro = r * cols
-      const y0 = Math.round(oy + r * drawSize)
-      const rh = Math.round(oy + (r + 1) * drawSize) - y0
-      for (let c = 0; c < cols; c++) {
-        if (fgBuf[ro + c] >= .36) {
-          const x0 = Math.round(ox + c * drawSize)
-          const cw = Math.round(ox + (c + 1) * drawSize) - x0
-          ctx.fillRect(x0, y0, cw, rh)
-        }
-      }
-    }
-    ctx.globalCompositeOperation = 'source-over'
-
-    // Trace a crisp architectural hairline around inverted solid-white hair/clothing outer edges
-    // so the negative cutout stays razor-sharp against the white gallery paper.
-    ctx.strokeStyle = '#070709'
-    ctx.lineWidth = Math.max(1, Math.round(1.25 * scale))
-    ctx.beginPath()
-    for (let r = 0; r < rows; r++) {
-      const ro = r * cols
-      const y0 = Math.round(oy + r * drawSize) + .5
-      const y1 = Math.round(oy + (r + 1) * drawSize) + .5
-      for (let c = 0; c < cols; c++) {
-        const i = ro + c
-        if (fgBuf[i] < .36 || tokBuf[i] !== T_SOLID) continue
-        const x0 = Math.round(ox + c * drawSize) + .5
-        const x1 = Math.round(ox + (c + 1) * drawSize) + .5
-        if (r === 0 || fgBuf[i - cols] < .36) { ctx.moveTo(x0, y0); ctx.lineTo(x1, y0) }
-        if (r === rows - 1 || fgBuf[i + cols] < .36) { ctx.moveTo(x0, y1); ctx.lineTo(x1, y1) }
-        if (c === 0 || fgBuf[i - 1] < .36) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y1) }
-        if (c === cols - 1 || fgBuf[i + 1] < .36) { ctx.moveTo(x1, y0); ctx.lineTo(x1, y1) }
-      }
-    }
-    ctx.stroke()
-  }
 }
 
 // Plain-text export of the live compiled text matrix (real ASCII/Unicode output of the current frame).
@@ -1107,18 +1153,59 @@ export function exportTextFrame() {
 
 export function paint(t) {
   lastPaint = t
-  const source = video.readyState >= 2 ? video : opening
-  if (!width || !height || !atlas || (source === opening && !opening.naturalWidth)) return
-
-  const srcTime = source === video ? video.currentTime : -2
-  if (source !== cachedSource || srcTime !== cachedTime) {
-    const isTimeJump = cachedSource === null || source !== cachedSource || Math.abs(srcTime - cachedTime) > .25
-    sampleVideoGrid(source, isTimeJump)
-    cachedSource = source
-    cachedTime = srcTime
+  if (!width || !height || !atlas) return
+  const videoReady = video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0
+  if (!videoReady || !sampleVideoGrid(video, video.currentTime)) {
+    if (!opening.naturalWidth || !sampleVideoGrid(opening, 0)) return
   }
 
+  const wasPainted = painted
   stepDynamics(t)
   compileTextMatrix(t)
   renderTextMatrix()
+  painted = true
+  if (!wasPainted) stage.dispatchEvent(new Event('artpaint'))
+}
+
+export function captureProof(w = 320, h = 216) {
+  if (!painted || !width || !height || !stage.width || !stage.height) return null
+  const out = document.createElement('canvas')
+  out.width = w
+  out.height = h
+  const g = out.getContext('2d')
+  g.fillStyle = '#ffffff'
+  g.fillRect(0, 0, w, h)
+
+  let minC = cols, maxC = -1, minR = rows, maxR = -1
+  if (fgBuf) {
+    for (let r = 0; r < rows; r++) {
+      const ro = r * cols
+      for (let c = 0; c < cols; c++) {
+        if (fgBuf[ro + c] > .28) {
+          if (c < minC) minC = c
+          if (c > maxC) maxC = c
+          if (r < minR) minR = r
+          if (r > maxR) maxR = r
+        }
+      }
+    }
+  }
+
+  let cx = width * .5, cy = height * .46, span = Math.min(width, height) * .48
+  if (maxC > minC && maxR > minR) {
+    const left = offX + minC * cell, right = offX + (maxC + 1) * cell
+    const top = offY + minR * cell, bottom = offY + (maxR + 1) * cell
+    cx = (left + right) * .5
+    cy = top + (bottom - top) * .45
+    span = Math.max((right - left) * .52, (bottom - top) * .5, cell * 11)
+  }
+
+  const sw = Math.min(width, span)
+  const sh = Math.min(height, sw * (h / w))
+  const sx = Math.max(0, Math.min(width - sw, cx - sw * .5))
+  const sy = Math.max(0, Math.min(height - sh, cy - sh * .5))
+
+  g.imageSmoothingEnabled = false
+  g.drawImage(stage, sx * scale, sy * scale, sw * scale, sh * scale, 0, 0, w, h)
+  return out
 }

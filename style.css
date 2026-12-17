@@ -3,26 +3,112 @@
 :root {
   --paper:#ffffff;
   --ink:#070709;
-  --space:clamp(22px,3.65vw,84px);
+  --pan:.42s cubic-bezier(.4,0,.2,1);
+  --edge:clamp(18px,2.8vw,34px);
+  --mute:#6d6d72;
+  --rule:#d9d9dc;
+  --magenta:#e42498;
+  --cobalt:#2a4ae6;
+  --cord:#ff5a14;
+  --mono:ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  --bit:"Bitcount Grid Single", ui-monospace, monospace;
   font-family:'Inter Variable', sans-serif;
   font-weight:560;
   color:var(--ink);
   background:var(--paper);
 }
 * { box-sizing:border-box }
-body, h1 { margin:0 }
+body, h1, h2, p, figure, ul { margin:0 }
 body { -webkit-text-size-adjust:100%; text-size-adjust:100%; overflow:hidden; overscroll-behavior:none; background:var(--paper) }
-main { background:var(--paper); height:100vh; height:100dvh; isolation:isolate; position:relative; user-select:none; -webkit-user-select:none; overflow:hidden }
-#art { touch-action:none }
-h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
-header { z-index:2; display:flex; align-items:center; justify-content:space-between; position:absolute; left:max(var(--space),env(safe-area-inset-left)); right:max(var(--space),env(safe-area-inset-right)); top:calc(max(env(safe-area-inset-top), 3.4vh) - 2px); pointer-events:none }
-header > * { pointer-events:auto }
-nav,.signature,button { display:flex; align-items:center }
-.signature { font-family:"Bitcount Grid Single", ui-monospace, monospace; font-size:clamp(21px,1.88vw,36px); letter-spacing:-.01em; font-weight:500; font-synthesis:none; gap:.38em; line-height:1; white-space:pre; cursor:default }
-.signature svg { width:1.45em; fill:currentColor; stroke:none; flex:none }
+main { background:var(--paper); height:100vh; height:100dvh; isolation:isolate; position:relative; user-select:none; -webkit-user-select:none; overflow:clip }
+/* Interpolate the two transforms together. Direct transform transitions can
+   jump back a frame in WebKit when the compositor hands them off. */
+@property --pan-transform {
+  syntax:"<transform-list>";
+  inherits:false;
+  initial-value:translateY(0) scale(1);
+}
+/* Soft side edges on the shrunk artwork while About is open. */
+@property --feather {
+  syntax:"<percentage>";
+  inherits:false;
+  initial-value:0%;
+}
+#art, #aboutPanel { transform:var(--pan-transform) }
+body.about-open { --pan:.46s cubic-bezier(.22,1,.36,1) }
+#art {
+  touch-action:none;
+  transform-origin:50% 0%;
+  mask-image:linear-gradient(to right, transparent, #000 var(--feather), #000 calc(100% - var(--feather)), transparent);
+  transition:--pan-transform var(--pan), --feather var(--pan);
+  will-change:transform;
+}
+body.about-open #art { --feather:11% }
+body.about-open #art { --pan-transform:scale(.5) }
+#stage h1, .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+
+/* Top header: file-tree brand column top-left, sound control top-right. */
+header {
+  position:absolute;
+  top:calc(env(safe-area-inset-top) + var(--edge));
+  left:calc(env(safe-area-inset-left) + var(--edge));
+  right:calc(env(safe-area-inset-right) + var(--edge));
+  z-index:5;
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  pointer-events:none;
+}
+
+.brand {
+  --trunk:clamp(10px,.94vw,17px);
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  pointer-events:none;
+}
+
+button {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  border:0;
+  background:none;
+  color:inherit;
+  font:inherit;
+  font-size:clamp(14px,1.08vw,18px);
+  letter-spacing:-.035em;
+  line-height:1;
+  padding:0;
+  cursor:pointer;
+  touch-action:manipulation;
+  min-width:44px;
+  min-height:44px;
+  gap:.55em;
+  -webkit-tap-highlight-color:transparent;
+}
+button:focus-visible, a:focus-visible { outline:2px solid var(--ink); outline-offset:3px }
+
+.signature, .tree button, #sound, #closeAbout {
+  pointer-events:auto;
+  text-shadow:1px 1px var(--paper), -1px -1px var(--paper), 1px -1px var(--paper), -1px 1px var(--paper), 0 0 3px var(--paper);
+}
+
+.signature {
+  font-family:"Bitcount Grid Single", ui-monospace, monospace;
+  font-size:clamp(21px,1.88vw,34px);
+  letter-spacing:-.01em;
+  font-weight:500;
+  font-synthesis:none;
+  gap:.38em;
+  white-space:pre;
+  justify-content:flex-start;
+  min-height:36px;
+}
+.signature svg { width:1.45em; fill:currentColor; stroke:none; flex:none; filter:drop-shadow(0 0 2px var(--paper)) }
 .signature .name { position:relative; display:inline-block; line-height:1 }
 .signature .ch { position:relative; display:inline-block; vertical-align:top }
-.signature .replace { color:transparent }
+.signature .replace { color:transparent; text-shadow:none }
 .signature .tile, .signature .dust {
   position:absolute;
   top:50%;
@@ -37,6 +123,7 @@ nav,.signature,button { display:flex; align-items:center }
   font-family:'Inter Variable', sans-serif;
   font-style:normal;
   letter-spacing:0;
+  text-shadow:none;
   z-index:1;
 }
 .signature .tile b { font-size:.48em; line-height:1; font-weight:800 }
@@ -94,46 +181,467 @@ nav,.signature,button { display:flex; align-items:center }
 }
 .signature .screen.cut { clip-path:inset(39% 0 37%); transform:translateX(.09em) skewX(-12deg) }
 .signature .screen.rest { clip-path:polygon(0 0,100% 0,100% 39%,0 39%,0 63%,100% 63%,100% 100%,0 100%) }
-nav { gap:clamp(24px,3vw,55px) }
-button { border:0; background:none; color:inherit; font:inherit; font-size:clamp(14px,1.1vw,20px); letter-spacing:-.035em; padding:0; cursor:pointer; touch-action:manipulation; min-width:44px; min-height:44px; justify-content:center; gap:.6em; -webkit-tap-highlight-color:transparent }
-button:focus-visible,a:focus-visible { outline:2px solid currentColor; outline-offset:5px }
+
+/* File-tree subpages directly beneath brunix michel. Elbows sit at a fixed
+   offset (half a row) so a branch can grow a nested list under it. */
+.tree {
+  --elbow:18px;
+  margin-top:4px;
+  padding-left:var(--trunk);
+  pointer-events:none;
+  filter:drop-shadow(0 0 2px var(--paper));
+}
+.tree ul {
+  list-style:none;
+  padding:0;
+  display:flex;
+  flex-direction:column;
+}
+.tree li {
+  position:relative;
+  padding-left:20px;
+}
+/* Vertical trunk (full height on intermediate rows, stopping at the elbow on the last row). */
+.tree li::before {
+  content:'';
+  position:absolute;
+  left:0;
+  top:0;
+  bottom:0;
+  width:1px;
+  background:var(--ink);
+}
+.tree > ul > li:first-child::before { top:-4px }
+.tree ul ul > li:first-child::before { top:-8px }
+.tree li:last-child::before { bottom:calc(100% - var(--elbow)) }
+/* Horizontal branch elbow into each node. */
+.tree li::after {
+  content:'';
+  position:absolute;
+  left:0;
+  top:var(--elbow);
+  width:14px;
+  height:1px;
+  background:var(--ink);
+  transition:width .16s cubic-bezier(.2,.75,.2,1);
+}
+.tree li:has(> :is(button, a):is(:hover,:focus-visible,[aria-expanded="true"]))::after { width:18px }
+
+.tree button {
+  width:fit-content;
+  justify-content:flex-start;
+  min-height:36px;
+  padding:6px 8px 6px 2px;
+  font-size:clamp(14px,1.02vw,16px);
+  font-weight:520;
+  letter-spacing:-.02em;
+}
+.tree button > span {
+  transition:transform .16s cubic-bezier(.2,.75,.2,1);
+}
+.tree button:is(:hover,:focus-visible,[aria-expanded="true"]) > span { transform:translateX(4px) }
+#about[aria-expanded="true"] span { text-decoration:underline; text-underline-offset:4px }
+
+#blogLabel { display:inline-flex; align-items:center; gap:8px }
+#blogLabel::after {
+  content:'';
+  width:12px;
+  height:12px;
+  flex:none;
+  background:radial-gradient(circle, currentColor 38%, transparent 44%) 0 0 / 4px 4px;
+  transition:background-size .17s cubic-bezier(.2,.75,.2,1);
+}
+#blogBtn:is(:hover,:focus-visible,[aria-expanded="true"]) #blogLabel::after {
+  background:radial-gradient(circle, currentColor 44%, transparent 50%) 0 0 / 3px 3px;
+}
+
+/* ---- The blog ----
+   "blog" lays paper over the runners (cover.js) and the file tree grows one
+   more level: years, then posts. A post opens set like a proof, and the tree
+   becomes its breadcrumb. main scrolls instead of the page. */
+#cover { position:fixed; left:0; right:0; top:0; width:100%; height:100%; z-index:3; pointer-events:none; visibility:hidden; will-change:transform, opacity }
+#stage { transition:transform .36s cubic-bezier(.22, 1, .36, 1); will-change:transform }
+body.blog-open #stage { position:fixed; transform:translate3d(0, 18px, 0) scale(.982) }
+.boot-blog #stage { visibility:hidden }
+body.blog-open main { overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain }
+body.blog-open #stage { pointer-events:none }
+/* Out of main's scroll area, so the hidden sheet adds no blank space below the posts. */
+body.blog-open #aboutPanel { position:fixed }
+body.blog-open header {
+  position:relative;
+  inset:auto;
+  margin:calc(env(safe-area-inset-top) + var(--edge)) calc(env(safe-area-inset-right) + var(--edge)) 0 calc(env(safe-area-inset-left) + var(--edge));
+}
+body:is(.blog-open, .blog-leaving) .brand { flex:1 1 auto; min-width:0; align-items:stretch }
+body:is(.blog-open, .blog-leaving) .signature { align-self:flex-start }
+body:is(.blog-open, .blog-leaving) #sound { position:absolute; top:0; right:0 }
+#sound { transition:opacity .22s ease, visibility 0s linear 0s }
+body.blog-open #sound { opacity:0; visibility:hidden; pointer-events:none; transition:opacity .2s ease, visibility 0s linear .2s }
+body:is(.blog-open, .blog-leaving) .tree { filter:none }
+body.blog-list .tree { padding-bottom:calc(var(--edge) * 2) }
+@keyframes blogOut { to { opacity:0; transform:translate3d(0, -24px, 0) } }
+body.blog-leaving #posts,
+body.blog-leaving #crumb,
+body.blog-leaving #postPreview,
+body.blog-leaving #post {
+  pointer-events:none;
+  animation:blogOut .24s cubic-bezier(.4, 0, .2, 1) forwards;
+}
+
+#blogBtn[aria-expanded="true"] #blogLabel { text-decoration:underline; text-underline-offset:4px }
+body.blog-post #blogBtn > span { transform:translateX(4px) }
+body.blog-post .tree li:has(> #blogBtn)::after { width:18px }
+body.blog-post #blogLabel::after { background:radial-gradient(circle, currentColor 44%, transparent 50%) 0 0 / 3px 3px }
+
+.tree a {
+  display:inline-flex;
+  align-items:center;
+  min-height:36px;
+  padding:6px 8px 6px 2px;
+  color:inherit;
+  font-size:clamp(14px,1.02vw,16px);
+  font-weight:520;
+  letter-spacing:-.02em;
+  line-height:1.2;
+  text-decoration:none;
+  pointer-events:auto;
+  -webkit-tap-highlight-color:transparent;
+}
+.tree a > span { transition:transform .16s cubic-bezier(.2,.75,.2,1) }
+.tree a:is(:hover,:focus-visible) > span { transform:translateX(4px) }
+.tree a[aria-current="page"] > span { text-decoration:underline; text-underline-offset:4px }
+/* Keyboard focus in the tree: a cord-orange underline instead of a box. */
+.tree :is(button, a):focus-visible { outline:none }
+.tree :is(button, a):focus-visible > span:first-child { text-decoration:underline 2px var(--cord); text-underline-offset:5px }
+#here span { text-transform:lowercase }
+.tree .folder {
+  display:inline-flex;
+  align-items:center;
+  gap:.6em;
+  min-height:36px;
+  padding:6px 8px 6px 2px;
+  font:500 12px/1 var(--mono);
+  letter-spacing:.04em;
+  color:var(--mute);
+}
+.tree .folder b { font-weight:500; color:var(--ink) }
+@keyframes treeIn { from { opacity:0; transform:translate3d(0, -10px, 0) } }
+@keyframes previewIn { from { opacity:0; transform:translate3d(0, 14px, 0) } }
+@keyframes fadeIn { from { opacity:0 } }
+#posts li, #crumb li { animation:treeIn .24s cubic-bezier(.22, 1, .36, 1) both; animation-delay:calc(20ms + var(--i, 0) * 16ms) }
+
+/* One row per post: lowercase title, dotted leader, date. */
+.tree a.entry { display:flex; width:100%; max-width:760px; gap:0 }
+/* The padding keeps the focus underline inside the ellipsis clip. */
+.entry .t { text-transform:lowercase; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; padding-bottom:8px; margin-bottom:-8px }
+.entry .leader {
+  flex:1 1 24px;
+  min-width:24px;
+  height:6px;
+  margin:0 12px;
+  background:radial-gradient(circle, var(--ink) 34%, transparent 42%) 0 50% / 6px 6px repeat-x;
+  opacity:.28;
+  transition:opacity .18s ease, background-size .18s cubic-bezier(.2,.75,.2,1);
+}
+.entry .m { flex:none; font:500 12px/1 var(--mono); letter-spacing:.02em; color:var(--mute); white-space:nowrap }
+.tree a.entry:is(:hover,:focus-visible) > .m { transform:none }
+.entry:is(:hover,:focus-visible) .leader, .entry.on .leader { opacity:1; background-size:4px 6px }
+.entry:is(:hover,:focus-visible) .m, .entry.on .m { color:var(--ink) }
+.entry .d { display:none }
+
+/* The preview: the hovered post develops as a halftone on the right. */
+#postPreview {
+  position:fixed;
+  top:0;
+  right:0;
+  bottom:0;
+  z-index:4;
+  width:max(300px, 40vw);
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  padding:var(--edge) calc(env(safe-area-inset-right) + var(--edge)) var(--edge) 0;
+  pointer-events:none;
+  animation:previewIn .28s cubic-bezier(.22, 1, .36, 1) .04s both;
+}
+#postPreview canvas { display:block; width:100%; aspect-ratio:4 / 3; max-height:58vh }
+#postPreview .text { margin-top:22px; max-width:46ch; transition:opacity .2s ease }
+#postPreview.swap .text { opacity:0 }
+.p-meta { font:500 12px/1.4 var(--mono); letter-spacing:.02em; color:var(--mute) }
+.p-title { margin-top:10px; font-family:var(--bit); font-weight:500; font-synthesis:none; font-size:clamp(24px, 2.4vw, 40px); line-height:1.02; letter-spacing:-.01em; text-transform:lowercase }
+.p-dek { margin-top:12px; font-size:16px; font-weight:450; line-height:1.5; letter-spacing:-.01em; color:#36363a }
+@media (min-width:861px) {
+  body:is(.blog-list, .blog-leaving) .tree { width:min(760px, calc(60vw - var(--edge) - clamp(24px, 5vw, 96px))) }
+}
+@media (max-width:860px) {
+  #postPreview { display:none }
+  .tree a.entry { display:grid; grid-template-columns:1fr; gap:4px; padding-block:8px }
+  .entry .t { white-space:normal }
+  .entry .leader { display:none }
+  .entry .d { display:block; font-size:14px; font-weight:450; line-height:1.4; letter-spacing:-.01em; color:var(--mute) }
+  .entry .m { order:-1 }
+  .tree a.entry:is(:hover,:focus-visible) > span { transform:none }
+}
+
+/* A post, set like a typographer's proof: a text column plus a margin for notes. */
+#post {
+  position:relative;
+  z-index:4;
+  display:grid;
+  grid-template-columns:minmax(0, 680px) minmax(150px, 250px);
+  column-gap:clamp(32px, 5vw, 72px);
+  max-width:1400px;
+  padding:clamp(48px, 9vh, 112px) calc(env(safe-area-inset-right) + var(--edge)) calc(env(safe-area-inset-bottom) + var(--edge) * 4) calc(env(safe-area-inset-left) + var(--edge) + clamp(0px, 8vw, 140px));
+  font-weight:450;
+  user-select:text;
+  -webkit-user-select:text;
+  animation:fadeIn .22s ease both;
+}
+#post > * { grid-column:1 }
+#post .wide { grid-column:1 / -1 }
+#post .meta { font:500 12px/1.4 var(--mono); letter-spacing:.02em; color:var(--mute) }
+#post h1 {
+  margin-top:18px;
+  font-family:var(--bit);
+  font-weight:500;
+  font-synthesis:none;
+  font-size:clamp(42px, 6.4vw, 108px);
+  line-height:.94;
+  letter-spacing:-.015em;
+  text-transform:lowercase;
+  text-wrap:balance;
+  max-width:13ch;
+}
+#post h1:focus { outline:none }
+#post .dek { margin-top:26px; font-size:clamp(19px, 1.6vw, 23px); line-height:1.42; font-weight:430; letter-spacing:-.015em; color:#36363a; max-width:34ch; text-wrap:pretty }
+#post .lead { margin:clamp(36px, 6vh, 64px) 0 clamp(28px, 5vh, 48px) }
+#post .lead canvas { display:block; width:100%; aspect-ratio:16 / 8 }
+#post p.body { margin-top:1.05em; font-size:18px; line-height:1.68; letter-spacing:-.012em; text-wrap:pretty; hanging-punctuation:first }
+#post h2 { margin-top:2.2em; font-family:var(--bit); font-weight:500; font-synthesis:none; font-size:clamp(24px, 2.1vw, 32px); line-height:1.05; text-transform:lowercase }
+#post sup a { font:600 11px/1 var(--mono); text-decoration:none; padding:0 2px; color:var(--cord) }
+#post .note { grid-column:2; align-self:start; margin-top:1.4em; font-size:13px; line-height:1.5; color:var(--mute) }
+#post .note b { font:600 11px/1 var(--mono); color:var(--cord); margin-right:6px }
+#post .note:focus { outline:none; color:var(--ink) }
+#post pre { margin:1.6em 0 .4em; padding:20px 22px; background:#f4f4f5; overflow-x:auto; font:450 14px/1.65 var(--mono); tab-size:2 }
+#post .k { color:var(--cobalt) }
+#post .n { color:var(--magenta) }
+#post blockquote { margin:1.8em 0 .6em; font-family:var(--bit); font-size:clamp(26px, 2.6vw, 38px); line-height:1.12; text-transform:lowercase; text-wrap:balance }
+#post blockquote::before { content:''; display:block; width:12px; height:12px; margin-bottom:18px; background:var(--magenta) }
+#post figure.inline { margin:2em 0 .4em }
+#post figure.inline canvas { display:block; width:100%; aspect-ratio:4 / 3 }
+#post figcaption { margin-top:12px; font:500 12px/1.5 var(--mono); color:var(--mute); max-width:56ch }
+#post .more { margin-top:clamp(56px, 10vh, 120px); padding-left:0; filter:none }
+#post .more a span { text-transform:lowercase }
+@media (max-width:900px) {
+  #post { grid-template-columns:minmax(0, 1fr); padding-left:calc(env(safe-area-inset-left) + var(--edge)) }
+  #post .note { grid-column:1; margin-top:.8em; padding-left:14px; border-left:1px solid var(--rule) }
+  #post .lead canvas { aspect-ratio:4 / 3 }
+  #post p.body { font-size:17px }
+}
+
+/* Close button anchored cleanly inside the top-right of the About sheet. */
+#closeAbout {
+  position:absolute;
+  top:10px;
+  right:max(var(--edge), env(safe-area-inset-right));
+  z-index:1;
+  padding:0 6px;
+  font-weight:600;
+}
+#closeAbout::before {
+  content:'';
+  width:11px;
+  height:11px;
+  background:
+    linear-gradient(45deg, transparent 43%, currentColor 45% 55%, transparent 57%),
+    linear-gradient(-45deg, transparent 43%, currentColor 45% 55%, transparent 57%);
+}
+#closeAbout:hover { text-decoration:underline; text-underline-offset:4px }
+
+/* The Artist's Proof: smooth slide up on open AND smooth slide down on close. */
+#aboutPanel {
+  position:absolute;
+  inset:50% 0 0;
+  z-index:3;
+  background:var(--paper);
+  /* A paper-white fade above the sheet, so the artwork dissolves into it instead of ending on a hard line. */
+  box-shadow:0 -34px 44px -6px var(--paper);
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  user-select:text;
+  -webkit-user-select:text;
+  padding:16px max(var(--edge), env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 28px) max(var(--edge), env(safe-area-inset-left));
+  --pan-transform:translateY(100%);
+  opacity:0;
+  visibility:hidden;
+  pointer-events:none;
+  will-change:transform, opacity;
+  transition:--pan-transform var(--pan), opacity .28s ease .08s, visibility 0s linear .42s;
+}
+body.about-open #aboutPanel {
+  --pan-transform:translateY(0);
+  opacity:1;
+  visibility:visible;
+  pointer-events:auto;
+  transition:--pan-transform var(--pan), opacity .24s ease, visibility 0s linear 0s;
+}
+
+.proof {
+  max-width:820px;
+  min-height:100%;
+  margin-inline:auto;
+  display:grid;
+  grid-template-columns:minmax(180px, 34%) 1fr;
+  align-items:center;
+  gap:clamp(24px, 5vw, 56px);
+}
+#pullProof {
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:flex-start;
+  width:100%;
+  gap:12px;
+  text-align:left;
+  font-size:14px;
+  letter-spacing:-.018em;
+}
+#plate {
+  display:block;
+  width:100%;
+  aspect-ratio:320 / 216;
+  padding:10px;
+}
+#plate canvas {
+  display:block;
+  width:100%;
+  height:auto;
+  aspect-ratio:320 / 216;
+  background:var(--paper);
+}
+.proof-meta strong {
+  display:block;
+  font-size:14px;
+  font-weight:600;
+  line-height:1.3;
+  text-decoration:underline;
+  text-underline-offset:4px;
+}
+.proof-meta small {
+  display:block;
+  font-size:13px;
+  font-weight:450;
+  line-height:1.4;
+  color:#3a3d46;
+  margin-top:4px;
+}
+.proof article { max-width:44ch }
+.proof h2 {
+  font-family:"Bitcount Grid Single", ui-monospace, monospace;
+  font-size:clamp(26px,3vw,38px);
+  font-weight:500;
+  font-synthesis:none;
+  line-height:1;
+  letter-spacing:-.02em;
+  margin-bottom:14px;
+}
+.proof p {
+  font-size:clamp(15px,1.25vw,17px);
+  font-weight:450;
+  line-height:1.56;
+  letter-spacing:-.016em;
+}
+.proof p + p { margin-top:.85em }
+.nowrap { display:inline-block; white-space:nowrap }
+.colophon-wing {
+  width:24px;
+  height:auto;
+  fill:currentColor;
+  stroke:none;
+  vertical-align:-3px;
+  margin-left:5px;
+}
+
 svg { width:1.4em; fill:none; stroke:currentColor; stroke-width:2; overflow:visible }
 .wave { height:18px; display:flex; gap:2px; align-items:center }
 .wave b { width:2px; height:4px; background:currentColor; animation:wave .7s infinite alternate ease-in-out paused }
-.wave b:nth-child(2n) {height:10px;animation-delay:-.37s}
-.wave b:nth-child(3n) {height:15px;animation-delay:-.21s}
-.wave b:nth-child(5) {height:6px;animation-delay:-.52s}
+.wave b:nth-child(2n) { height:10px; animation-delay:-.37s }
+.wave b:nth-child(3n) { height:15px; animation-delay:-.21s }
+.wave b:nth-child(5) { height:6px; animation-delay:-.52s }
 .audible .wave b { animation-play-state:running }
 body:not(.playing) .wave b { animation-play-state:paused }
 #sound:not(.audible) .wave { position:relative }
 #sound:not(.audible) .wave::after { content:''; position:absolute; top:50%; width:100%; height:1.5px; background:currentColor; box-shadow:0 0 0 1.5px var(--paper); transform:rotate(-40deg) }
-@keyframes wave { to {transform:scaleY(.25)} }
+@keyframes wave { to { transform:scaleY(.25) } }
 [hidden] { display:none!important }
 @media(hover:hover) {
-  #sound:hover { opacity:.60 }
+  #sound:hover { opacity:.6 }
+}
+
+@media(pointer:coarse), (max-width:720px), (max-height:540px) {
+  .signature, .tree button, .tree a, .tree .folder { min-height:44px }
+  .tree { --elbow:22px }
+  .tree > ul > li:first-child::before { top:-10px }
+  .tree ul ul > li:first-child::before { top:-12px }
 }
 @media(max-width:720px) {
   .signature { font-size:19px; gap:6px }
-  nav { gap:20px }
-  header { top:max(env(safe-area-inset-top),2.5vh) }
-  .wave {gap:1.5px}
-  #sound {gap:6px}
+  .tree button { font-size:15px }
+  .wave { gap:1.5px }
+  #sound { gap:6px }
+}
+@media(max-width:680px) {
+  body.about-open #art { --pan-transform:scale(.42) }
+  #aboutPanel { inset:42% 0 0; padding-top:8px }
+  .proof {
+    grid-template-columns:1fr;
+    align-content:start;
+    gap:18px;
+    min-height:auto;
+  }
+  #pullProof {
+    flex-direction:row;
+    align-items:center;
+    gap:14px;
+    padding-right:76px;
+  }
+  #plate { width:112px; flex:none; padding:7px }
+  .proof h2 { margin-bottom:10px }
+}
+/* Keep the portrait runners to the right of the tree and above the sheet. */
+@media(max-width:680px) and (max-aspect-ratio:3/5) {
+  body.about-open #art { --pan-transform:translate(7%, -3%) scale(.51) }
+}
+@media(max-width:680px) and (max-aspect-ratio:1/2) {
+  body.about-open #art { --pan-transform:translate(max(0px, 110px - 20vw), -7%) scale(.6) }
+}
+@media(max-width:390px) and (max-height:680px) {
+  #aboutPanel { padding-bottom:calc(env(safe-area-inset-bottom) + 12px) }
+  .proof { gap:12px }
+  #plate { width:92px }
+  .proof p { font-size:14px; line-height:1.4 }
+  .proof p + p { margin-top:.5em }
 }
 @media(max-width:390px) {
-  :root { --space:16px }
-  nav { gap:15px }
+  :root { --edge:16px }
   .signature { font-size:17px }
   .wave b:nth-child(n+6) { display:none }
 }
-@media(max-height:520px) {
-  header { top:max(4px,env(safe-area-inset-top)) }
+@media(min-width:540px) and (max-height:540px) {
+  :root { --edge:10px }
+  body.about-open #art { --pan-transform:scale(.38) }
+  #aboutPanel { inset:38% 0 0; padding-top:8px }
+  .proof { grid-template-columns:180px 1fr; align-items:start; gap:24px }
+  #pullProof { flex-direction:column; align-items:flex-start }
+  #plate { width:100% }
 }
-@media(max-width:355px) {
+@media(max-width:339px) {
   .signature svg { display:none }
+  .brand { --trunk:4px }
 }
 @media(prefers-reduced-motion:reduce) {
-  .wave b { animation:none }
+  *, *::before, *::after { animation:none!important; transition:none!important }
 }
 
 #videoError { position:absolute; z-index:2; top:45%; width:100%; text-align:center; background:var(--paper); padding:12px }
+body.about-open #videoError { display:none }
 #retry { display:inline-flex; padding:0 10px; text-decoration:underline; text-underline-offset:3px }
