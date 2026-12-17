@@ -493,6 +493,7 @@ function setPanel(next, {restoreFocus = false, slug = null, instant = false, foc
   finishLeave()
   const body = document.body.classList
   body.toggle('about-open', showAbout)
+  if (showAbout || prev === 'about') signature.syncAbout()
   body.toggle('blog-open', nowBlog)
   body.toggle('blog-list', next === 'blog')
   body.toggle('blog-post', next === 'post')
@@ -756,7 +757,7 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) syncVideo()
 })
 
-initSignature()
+const signature = initSignature()
 
 // Pointer tracking for the interactive hover-mesh background photo unveil.
 function stagePoint(e) {

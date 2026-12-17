@@ -1,6 +1,6 @@
-// Random site-matched glitch animation engine for the lowercase "brunix michel" header wordmark.
-// Randomly cycles across punch-card, chroma-mosaic, micro-stipple, xray-slice, glyph-scramble,
-// and halftone-shear while preserving exact character advance widths (zero layout shift).
+// Random site-matched glitch animation engine for the lowercase "brunix michel" wordmarks
+// (header signature and About heading). Randomly cycles across punch-card, chroma-mosaic,
+// micro-stipple, xray-slice, glyph-scramble, and halftone-shear with zero layout shift.
 
 const STYLES = [
   'punch-card',
@@ -32,13 +32,11 @@ function part(parent, className, text = '', tag = 'span') {
   return node
 }
 
-export function initSignature() {
-  const sig = document.querySelector('.signature')
+function bindWordmark(sig, { isActive = () => true } = {}) {
   const name = sig?.querySelector('.name')
-  if (!sig || !name) return
+  if (!sig || !name) return null
 
   const text = name.textContent.trim().toLowerCase()
-  name.setAttribute('aria-label', text)
   name.textContent = ''
   for (const ch of text) {
     const slot = part(name, 'ch', ch)
@@ -161,12 +159,12 @@ export function initSignature() {
 
   function scheduleNext(firstDelay) {
     clearTimeout(loopTimer)
-    if (reduced.matches || document.hidden) return
+    if (reduced.matches || document.hidden || !isActive()) return
     const ramp = cycleRamp()
     const delay = firstDelay ?? Math.round(range(540, 920) * (1 - ramp * .76))
     loopTimer = setTimeout(() => {
       loopTimer = 0
-      if (reduced.matches || document.hidden) return
+      if (reduced.matches || document.hidden || !isActive()) return
       const cur = cycleRamp()
       const chance = .11 + cur * .81
       if (Math.random() < chance) glitch(cur)
@@ -177,17 +175,17 @@ export function initSignature() {
   function sync() {
     stopLoop()
     cycleStart = performance.now()
-    if (!reduced.matches && !document.hidden) {
+    if (!reduced.matches && !document.hidden && isActive()) {
       scheduleNext(range(650, 1200))
     }
   }
 
   // Trigger a fresh random glitch on wordmark hover or click.
   sig.addEventListener('pointerenter', event => {
-    if (!reduced.matches && event.pointerType !== 'touch') glitch()
+    if (!reduced.matches && event.pointerType !== 'touch' && isActive()) glitch()
   })
   sig.addEventListener('click', () => {
-    glitch()
+    if (isActive()) glitch()
   })
 
   reduced.addEventListener('change', sync)
@@ -195,4 +193,15 @@ export function initSignature() {
   window.addEventListener('pagehide', stopLoop)
   window.addEventListener('pageshow', sync)
   sync()
+  return { sync, stopLoop }
+}
+
+export function initSignature() {
+  bindWordmark(document.querySelector('.signature'))
+  const about = bindWordmark(document.querySelector('.about-name'), {
+    isActive: () => document.body.classList.contains('about-open'),
+  })
+  return {
+    syncAbout() { about?.sync() },
+  }
 }

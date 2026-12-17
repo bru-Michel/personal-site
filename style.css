@@ -106,10 +106,10 @@ button:focus-visible, a:focus-visible { outline:2px solid var(--ink); outline-of
   min-height:36px;
 }
 .signature svg { width:1.45em; fill:currentColor; stroke:none; flex:none; filter:drop-shadow(0 0 2px var(--paper)) }
-.signature .name { position:relative; display:inline-block; line-height:1 }
-.signature .ch { position:relative; display:inline-block; vertical-align:top }
-.signature .replace { color:transparent; text-shadow:none }
-.signature .tile, .signature .dust {
+:is(.signature, .about-name) .name { position:relative; display:inline-block; line-height:1; white-space:pre }
+:is(.signature, .about-name) .ch { position:relative; display:inline-block; vertical-align:top }
+:is(.signature, .about-name) .replace { color:transparent; text-shadow:none }
+:is(.signature, .about-name) .tile, :is(.signature, .about-name) .dust {
   position:absolute;
   top:50%;
   left:50%;
@@ -126,22 +126,22 @@ button:focus-visible, a:focus-visible { outline:2px solid var(--ink); outline-of
   text-shadow:none;
   z-index:1;
 }
-.signature .tile b { font-size:.48em; line-height:1; font-weight:800 }
-.signature .tile.dot::before, .signature .tile.ring::before {
+:is(.signature, .about-name) .tile b { font-size:.48em; line-height:1; font-weight:800 }
+:is(.signature, .about-name) .tile.dot::before, :is(.signature, .about-name) .tile.ring::before {
   content:'';
   width:68%;
   aspect-ratio:1;
   background:currentColor;
   border-radius:50%;
 }
-.signature .tile.ring::before {
+:is(.signature, .about-name) .tile.ring::before {
   box-sizing:border-box;
   width:58%;
   border-radius:0;
   border:max(1px, .06em) solid;
   background:none;
 }
-.signature .token {
+:is(.signature, .about-name) .token {
   position:absolute;
   inset:0;
   display:grid;
@@ -150,15 +150,15 @@ button:focus-visible, a:focus-visible { outline:2px solid var(--ink); outline-of
   color:var(--ink);
   letter-spacing:0;
 }
-.signature .dust {
+:is(.signature, .about-name) .dust {
   background:none;
   color:var(--ink);
   height:.74em;
   width:max(100%, .36em);
   font-family:ui-monospace, monospace;
 }
-.signature .dust i { position:absolute; font:normal 600 .15em/1 ui-monospace, monospace }
-.signature .negative {
+:is(.signature, .about-name) .dust i { position:absolute; font:normal 600 .15em/1 ui-monospace, monospace }
+:is(.signature, .about-name) .negative {
   position:absolute;
   inset:0;
   background:var(--ink);
@@ -168,7 +168,7 @@ button:focus-visible, a:focus-visible { outline:2px solid var(--ink); outline-of
   clip-path:inset(38% 0 40%);
   transform:translateX(.04em);
 }
-.signature .screen {
+:is(.signature, .about-name) .screen {
   position:absolute;
   inset:0;
   color:var(--ink);
@@ -179,8 +179,8 @@ button:focus-visible, a:focus-visible { outline:2px solid var(--ink); outline-of
   mask-position:0 0, calc(var(--pitch) / 2) calc(var(--pitch) / 2);
   mask-size:var(--pitch) var(--pitch);
 }
-.signature .screen.cut { clip-path:inset(39% 0 37%); transform:translateX(.09em) skewX(-12deg) }
-.signature .screen.rest { clip-path:polygon(0 0,100% 0,100% 39%,0 39%,0 63%,100% 63%,100% 100%,0 100%) }
+:is(.signature, .about-name) .screen.cut { clip-path:inset(39% 0 37%); transform:translateX(.09em) skewX(-12deg) }
+:is(.signature, .about-name) .screen.rest { clip-path:polygon(0 0,100% 0,100% 39%,0 39%,0 63%,100% 63%,100% 100%,0 100%) }
 
 /* File-tree subpages directly beneath brunix michel. Elbows sit at a fixed
    offset (half a row) so a branch can grow a nested list under it. */
@@ -543,6 +543,8 @@ body.about-open #aboutPanel {
   line-height:1;
   letter-spacing:-.02em;
   margin-bottom:14px;
+  width:fit-content;
+  cursor:pointer;
 }
 .proof p {
   font-size:clamp(15px,1.25vw,17px);
