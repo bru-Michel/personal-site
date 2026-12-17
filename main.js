@@ -1,5 +1,6 @@
 import {loadCollection} from './collection.js'
-import {paint, setAlbum, resize, setPointer, isMeshActive, captureProof} from './art.js'
+import {createFrameStream} from './frames.js'
+import {paint, setFrameSource, setAlbum, resize, setPointer, isMeshActive, captureProof} from './art.js'
 import {initSignature} from './signature.js'
 import {createCover} from './cover.js'
 import {initBlog} from './blog.js'
@@ -8,7 +9,7 @@ const $ = s => document.querySelector(s)
 const main = $('main')
 const stage = $('#stage')
 const artCanvas = $('#art')
-const film = $('video')
+const film = $('#soundtrack')
 const videoError = $('#videoError')
 const sound = $('#sound')
 const aboutBtn = $('#about')
@@ -21,7 +22,8 @@ const proofCaption = $('#proofCaption')
 const announceEl = $('#announce')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
-let t = 0, previous = 0, loopOffset = 0, lastVideoMove = 0, raf = 0, lastFrameNow = 0
+let t = 0, loopTime = 0, raf = 0, lastFrameNow = 0
+let buffered = false, pageHidden = false
 let activePanel = '' // '' | 'about' | 'blog' (the post list) | 'post'
 let covered = false // the blog's paper fully hides the animation, so skip painting it
 let proofPending = false
@@ -32,95 +34,102 @@ function announce(msg) {
   requestAnimationFrame(() => { announceEl.textContent = msg })
 }
 
-function scheduleLoop() {
-  if (raf || document.hidden) return
-  lastFrameNow = performance.now()
-  raf = requestAnimationFrame(tick)
+function visible() {
+  return !document.hidden && !pageHidden
+}
+
+function paintStage() {
+  if (visible() && !covered) paint(t, loopTime)
 }
 
 function tick(nowMs) {
   raf = 0
-  if (document.hidden) return
-  const dt = Math.min(.05, Math.max(0, (nowMs - lastFrameNow) / 1000))
+  if (!visible()) return
+  const dt = Math.min(.25, Math.max(0, (nowMs - lastFrameNow) / 1000))
   lastFrameNow = nowMs
 
-  const playing = !film.paused
-  if (playing) {
-    const now = film.currentTime
-    const duration = film.duration
-    const wrapped = Number.isFinite(duration) && previous - now > duration / 2
-    if (wrapped) {
-      loopOffset += duration
-      previous = now
-      lastVideoMove = nowMs
-    } else if (now > previous) {
-      previous = now
-      lastVideoMove = nowMs
+  if (buffered) {
+    const {duration, fps, complete, loadedFrames} = frameStream
+    let next = loopTime + dt
+    // Slew by at most 10%, taking the shorter path across the loop seam.
+    // A stalled or blocked soundtrack can never stop the visual clock.
+    if (!film.paused && !film.muted && audioLevel > 0 && !film.seeking &&
+        film.readyState >= film.HAVE_FUTURE_DATA && (!output || audioCtx.state === 'running')) {
+      const drift = (film.currentTime - next + duration * 1.5) % duration - duration * .5
+      next += Math.max(-dt * .1, Math.min(dt * .1, drift * dt * 3))
     }
-    const videoT = loopOffset + previous
-    if (nowMs - lastVideoMove < 120) {
-      t = Math.min(videoT + .04, Math.max(videoT, t + dt))
-    } else {
-      t = Math.max(t, videoT)
+    if (!complete && Math.floor(next * fps) >= loadedFrames) {
+      next = (loadedFrames - 1) / fps
+      buffered = false
+      pauseAudio()
     }
+    t += Math.max(0, next - loopTime)
+    loopTime = complete ? next % duration : next
+    paintStage()
+  } else if (isMeshActive()) {
+    paintStage()
   }
-
-  if (!covered) paint(t)
-
-  if (playing || isMeshActive()) {
-    raf = requestAnimationFrame(tick)
-  }
+  raf = requestAnimationFrame(tick)
 }
 
 function updatePlayback() {
-  const playing = !film.paused && !document.hidden
+  const playing = visible() && frameStream.loadedFrames > 0 && !frameStream.error
   document.body.classList.toggle('playing', playing)
-  if (playing || isMeshActive()) scheduleLoop()
+  if (playing && !raf) {
+    lastFrameNow = performance.now()
+    raf = requestAnimationFrame(tick)
+  } else if (!playing) {
+    cancelAnimationFrame(raf)
+    raf = 0
+  }
 }
 
-function pauseVideo() {
-  ++playRequest
-  film.pause()
-  fadeAudioTo(0, 0)
+function hasFrameBuffer() {
+  const {loadedFrames, fps, complete} = frameStream
+  return complete || loadedFrames - Math.floor(loopTime * fps + 1e-6) >= 6
 }
 
-function syncVideo() {
-  if (document.hidden) return pauseVideo()
-  const canRetry = !pendingUnlock || navigator.userActivation?.hasBeenActive
-  playVideo(!inBlog() && userWantsSound && canRetry)
+function frameProgress() {
+  const {loadedFrames, complete} = frameStream
+  if (!buffered && hasFrameBuffer()) {
+    buffered = true
+    lastFrameNow = performance.now()
+    syncAudioForRoute()
+  }
+  if (loadedFrames >= 24 || complete) startAlbum()
 }
 
-film.onplay = film.onpause = () => {
-  updatePlayback()
-  updateSoundUI()
+const frameStream = createFrameStream('/runaway-frames.rny', {
+  onFirstFrame() {
+    paintStage()
+    updatePlayback()
+  },
+  onProgress: frameProgress,
+  onComplete: frameProgress,
+  onError() {
+    buffered = false
+    videoError.hidden = false
+    updatePlayback()
+    pauseAudio()
+  },
+})
+setFrameSource(frameStream)
+
+$('#retry').onclick = () => {
+  videoError.hidden = true
+  loopTime = 0
+  setFrameSource(frameStream)
+  frameStream.retry()
+  if (film.error) film.load()
 }
+
+film.onplay = film.onpause = updateSoundUI
 film.onvolumechange = () => {
   // WebKit can report a buffered volume change after the last fade frame.
   if (audioLevel === 0 && !film.muted) film.muted = true
   updateSoundUI()
 }
-film.onloadeddata = () => {
-  paint(t)
-  scheduleLoop()
-}
-film.onerror = () => {
-  if (film.src.endsWith('/escape-mobile.mp4')) {
-    film.src = '/escape.mp4'
-    previous = 0
-    syncVideo()
-    return
-  }
-  pauseVideo()
-  videoError.hidden = false
-  sound.hidden = true
-}
-$('#retry').onclick = () => {
-  videoError.hidden = true
-  sound.hidden = false
-  previous = 0
-  film.src = preferredSource
-  syncVideo()
-}
+film.onerror = () => pauseAudio()
 
 // Live Web Audio chiptune processor:
 // 180 Hz warm highpass -> 2.4 kHz lead presence -> 5.0-bit retro wave-channel quantizer
@@ -172,48 +181,44 @@ function updateSoundUI() {
   $('#sound span').textContent = audible ? 'Mute' : 'Unmute'
 }
 
-async function playVideo(audible, retry = true) {
-  // A source change, navigation or pause supersedes any outstanding play promise.
-  const request = ++playRequest
-  if (!audible) {
+function pauseAudio() {
+  ++playRequest
+  fadeAudioTo(0, 0)
+  film.pause()
+  updateSoundUI()
+}
+
+function alignAudio() {
+  if (film.readyState < 1 || film.error) return
+  const target = loopTime % frameStream.duration
+  if (Math.abs(film.currentTime - target) > .15) film.currentTime = target
+}
+
+async function playAudio(retry = true) {
+  if (!visible() || inBlog() || !userWantsSound || film.error) return
+  if (!buffered) {
+    // Unlock both the media element and AudioContext during the gesture while keeping output silent.
+    pendingUnlock = false
     fadeAudioTo(0, 0)
-    try {
-      await film.play()
-    } catch (err) {
-      if (request !== playRequest || document.hidden) return
-      if (err?.name === 'AbortError' && retry) {
-        const resume = () => {
-          if (request === playRequest && !document.hidden) playVideo(false, false)
-        }
-        if (film.readyState >= film.HAVE_CURRENT_DATA) resume()
-        else film.addEventListener('loadeddata', resume, {once: true})
-        return
-      }
-    }
-    if (request !== playRequest) return
-    updatePlayback()
-    updateSoundUI()
+    film.play().catch(() => {})
+    ensureBitcrusher()
     return
   }
-
+  const request = ++playRequest
   pendingUnlock = false
-  // Connect Web Audio gain before unmuting while keeping muted playback running so
-  // iOS Safari (where HTMLMediaElement.volume is read-only 1) never blasts at full volume.
-  if (!output || audioCtx?.state !== 'running') {
+  alignAudio()
+  // Call play inside the gesture, but keep Safari muted until the gain is
+  // connected (or we can verify native volume changes actually take effect).
+  if (!output || audioCtx.state !== 'running') {
     film.muted = true
-    // Always call play() synchronously inside the gesture so Safari removes
-    // its audio gesture restriction even when muted playback is already running.
-    film.play().then(updatePlayback).catch(() => {})
+    film.play().catch(() => {})
     await ensureBitcrusher(navigator.userActivation?.isActive !== false ? 220 : 0)
-    if (request !== playRequest || document.hidden || inBlog() || !userWantsSound) return
+    if (request !== playRequest) return
     if (!output) {
       film.volume = NORMAL_VOL * LOW_VOL
       if (film.volume > .5) {
         pendingUnlock = true
-        fadeAudioTo(0, 0)
-        if (film.paused) film.play().then(updatePlayback).catch(updatePlayback)
-        updatePlayback()
-        updateSoundUI()
+        pauseAudio()
         return
       }
     }
@@ -223,30 +228,21 @@ async function playVideo(audible, retry = true) {
   try {
     await film.play()
   } catch (err) {
-    if (request !== playRequest || document.hidden) return
+    if (request !== playRequest) return
     if (err?.name === 'AbortError' && retry) {
       const resume = () => {
-        if (request === playRequest && !document.hidden) playVideo(true, false)
+        if (request === playRequest) playAudio(false)
       }
       if (film.readyState >= film.HAVE_CURRENT_DATA) resume()
       else film.addEventListener('loadeddata', resume, {once: true})
       return
     }
-    if (!film.error) {
-      pendingUnlock = err?.name === 'NotAllowedError'
-      return playVideo(false)
-    }
-    updatePlayback()
-    updateSoundUI()
+    pendingUnlock = err?.name === 'NotAllowedError'
+    pauseAudio()
     return
   }
-  if (request !== playRequest || document.hidden || inBlog() || !userWantsSound) {
-    fadeAudioTo(0, 0)
-    updatePlayback()
-    updateSoundUI()
-    return
-  }
-  updatePlayback()
+  if (request !== playRequest) return
+  alignAudio()
   updateSoundUI()
   fadeAudioTo(1, 2500)
 }
@@ -255,14 +251,11 @@ function syncAudioForRoute() {
   const blogActive = inBlog()
   sound.inert = blogActive
   sound.setAttribute('aria-hidden', String(blogActive))
-  if (blogActive) {
-    ++playRequest
-    fadeAudioTo(0, 0)
-    if (film.paused && !document.hidden) playVideo(false)
-  } else if (userWantsSound && !document.hidden) {
-    playVideo(true)
+  if (blogActive || !visible() || !userWantsSound || !buffered || film.error) {
+    pauseAudio()
+  } else if (!pendingUnlock || navigator.userActivation?.hasBeenActive) {
+    playAudio()
   }
-  updateSoundUI()
 }
 
 const workletCode = `
@@ -348,7 +341,7 @@ function connectAudioGraph() {
       }).catch(() => {}).finally(() => URL.revokeObjectURL(url))
     }
   } catch {
-    // Unsupported Web Audio features leave the video on its native audio path.
+    // Unsupported Web Audio features leave the soundtrack on its native audio path.
   }
 }
 
@@ -390,12 +383,11 @@ sound.onclick = () => {
   if (inBlog()) return
   if (sound.classList.contains('audible')) {
     userWantsSound = false
-    ++playRequest
-    fadeAudioTo(0, 160)
-    updateSoundUI()
+    pauseAudio()
   } else {
     userWantsSound = true
-    playVideo(true)
+    if (film.error) film.load()
+    playAudio()
   }
 }
 
@@ -405,11 +397,8 @@ function handleAudioGesture(e) {
   if (document.hidden || e.target.closest?.('#sound, #blogBtn')) return
   if (e.type === 'pointerdown' && e.pointerType !== 'mouse' && navigator.userActivation?.isActive === false) return
   if (e.type === 'pointerup' && e.pointerType === 'mouse') return
-  if (inBlog() || !userWantsSound) {
-    if (film.paused) playVideo(false)
-    return
-  }
-  if (pendingUnlock || film.muted || film.paused) playVideo(true)
+  if (inBlog() || !userWantsSound || film.error) return
+  if (pendingUnlock || film.muted || film.paused) playAudio()
   else if (!output || audioCtx?.state !== 'running') ensureBitcrusher()
 }
 
@@ -532,14 +521,9 @@ function setPanel(next, {restoreFocus = false, slug = null, instant = false, foc
     }
   } else if (wasBlog && !nowBlog) {
     covered = false
-    if (instant) {
-      paint(t)
-      scheduleLoop()
-      cover.set(0)
-    } else {
-      scheduleLoop()
-      cover.hide(paperOrigin())
-    }
+    paintStage()
+    if (instant) cover.set(0)
+    else cover.hide(paperOrigin())
   }
 
   if (nowBlog !== wasBlog) {
@@ -746,20 +730,32 @@ window.addEventListener('touchmove', e => {
 window.addEventListener('touchend', () => { touchTrack = false }, {passive: true})
 window.addEventListener('touchcancel', () => { touchTrack = false }, {passive: true})
 
-document.addEventListener('visibilitychange', syncVideo)
-window.addEventListener('pagehide', pauseVideo)
+function syncVisibility() {
+  updatePlayback()
+  paintStage()
+  syncAudioForRoute()
+}
+document.addEventListener('visibilitychange', syncVisibility)
+window.addEventListener('pagehide', () => {
+  pageHidden = true
+  syncVisibility()
+})
 
 // Safari can settle the dynamic viewport or apply the stylesheet after
 // startup without firing window.resize. Observe the actual stage.
 function fitStage() {
-  if (resize()) paint(t)
+  if (resize()) paintStage()
 }
 fitStage()
+document.fonts?.addEventListener('loadingdone', paintStage)
 new ResizeObserver(fitStage).observe(stage)
 window.addEventListener('resize', fitStage)
 window.addEventListener('pageshow', event => {
   fitStage()
-  if (event.persisted) syncVideo()
+  if (event.persisted || pageHidden) {
+    pageHidden = false
+    syncVisibility()
+  }
 })
 
 const signature = initSignature()
@@ -776,12 +772,10 @@ window.addEventListener('pointermove', e => {
   // Touch drags keep their original target even after crossing onto the proof.
   if (e.target !== artCanvas || (activePanel === 'about' && e.clientY >= aboutPanel.getBoundingClientRect().top)) {
     setPointer(0, 0, false, e.pointerType === 'touch')
-    scheduleLoop()
     return
   }
   const [x, y] = stagePoint(e)
   setPointer(x, y, true, e.pointerType === 'touch')
-  scheduleLoop()
 }, {passive: true})
 
 window.addEventListener('pointerdown', e => {
@@ -789,52 +783,37 @@ window.addEventListener('pointerdown', e => {
     const [x, y] = stagePoint(e)
     setPointer(x, y, true, true)
   }
-  scheduleLoop()
 }, {passive: true})
 
 window.addEventListener('pointerup', e => {
-  if (e.pointerType === 'touch') {
-    setPointer(0, 0, false, true)
-    scheduleLoop()
-  }
+  if (e.pointerType === 'touch') setPointer(0, 0, false, true)
 }, {passive: true})
 
 window.addEventListener('pointercancel', () => {
   setPointer(0, 0, false, true)
-  scheduleLoop()
 }, {passive: true})
 
 document.documentElement.addEventListener('pointerleave', () => {
   setPointer(0, 0, false, false)
-  scheduleLoop()
 }, {passive: true})
 
 window.addEventListener('blur', () => {
   setPointer(0, 0, false, false)
 })
 
-// Pick once so rotating the device never reloads the movie or restarts audio.
-const preferredSource = film.getAttribute('src') || (
-  matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 540px)').matches
-    ? '/escape-mobile.mp4' : '/escape.mp4'
-)
-
 // Arriving on #blog or #blog/<slug> opens there with the paper already down and music off.
 {
   const route = readRoute()
   const back = history.state?.route === route ? history.state.back ?? null : null
   history.replaceState({route, back}, '', urlFor(route))
-  // Start silent before syncing; keep the already-started network request intact.
   applyAudioLevel(0)
-  if (film.getAttribute('src') !== preferredSource) film.src = preferredSource
   if (route) applyRoute(route, {instant: true})
-  else syncVideo()
+  else syncAudioForRoute()
   updatePlayback()
   document.documentElement.classList.remove('boot-blog')
 }
 
-// Defer the 12 hover-memory photos until the running video is playing (or first
-// touch/pointer interaction) so they never compete with initial video startup on mobile.
+// Let the first 24 frames load before fetching the hover memories, with a fallback for slow connections.
 let albumStarted = false
 function startAlbum() {
   if (albumStarted) return
@@ -842,14 +821,8 @@ function startAlbum() {
   loadCollection().then(photos => {
     if (!photos.length) return
     setAlbum(photos, t)
-    paint(t)
-    scheduleLoop()
+    paintStage()
   })
 }
-if (film.readyState >= film.HAVE_CURRENT_DATA) startAlbum()
-else {
-  film.addEventListener('playing', startAlbum, {once: true})
-  film.addEventListener('canplay', startAlbum, {once: true})
-  window.addEventListener('pointerdown', startAlbum, {once: true, passive: true})
-  setTimeout(startAlbum, 1500)
-}
+window.addEventListener('pointerdown', startAlbum, {once: true, passive: true})
+setTimeout(startAlbum, 1500)

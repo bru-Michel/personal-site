@@ -3,9 +3,7 @@ import {memoryField, sampleMemoryField} from './memories.js'
 
 const stage = document.querySelector('#art')
 const stageBox = document.querySelector('#stage')
-const video = document.querySelector('video')
 const ctx = stage.getContext('2d', {alpha: false})
-const sampler = document.createElement('canvas').getContext('2d', {willReadFrequently: true})
 
 // An opaque canvas starts black and resets to black whenever its dimensions change.
 function clearPaper() {
@@ -13,10 +11,6 @@ function clearPaper() {
   ctx.fillRect(0, 0, stage.width, stage.height)
 }
 clearPaper()
-
-const opening = new Image()
-opening.onload = () => { if (!painted) paint(lastPaint) }
-opening.src = '/opening.webp'
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -86,8 +80,14 @@ let width = 0, height = 0, scale = 1, album = [], lastPaint = 0, lastStepNow = 0
 let frameWidth = 0, frameHeight = 0, frameX = 0, frameY = 0
 let phonePortrait = false
 let cell = 13, cols = 0, rows = 0, offX = 0, offY = 0
-let sampW = 0, sampH = 0
-let cachedSource = null, cachedTime = -1
+let frameSource = null
+let cachedFrame = null, cachedIndex = -1
+
+export function setFrameSource(stream) {
+  frameSource = stream
+  cachedFrame = null
+  cachedIndex = -1
+}
 
 // Per-cell semantic buffers
 let fgBuf, prevFgBuf, lumaBuf, warmBuf, gradBuf, motionBuf
@@ -362,12 +362,6 @@ export function resize() {
   frameX = (w - frameWidth) * .5
   frameY = portrait ? (h - frameHeight) * .52 : (h - frameHeight) * .5
 
-  // 2x supersampled video sampler so thin features (cord, eyes, hands) stay crisp.
-  sampW = Math.max(96, Math.min(560, Math.round(frameWidth / (cell * .5))))
-  sampH = Math.max(36, Math.round(sampW * heightRatio))
-  sampler.canvas.width = sampW
-  sampler.canvas.height = sampH
-
   const n = cols * rows
   fgBuf = new Float32Array(n)
   prevFgBuf = new Float32Array(n)
@@ -405,8 +399,9 @@ export function resize() {
     }
   }
 
-  cachedSource = null
-  cachedTime = -1
+  // The portrait camera and cell mapping are fixed until the next resize.
+  cachedFrame = null
+  cachedIndex = -1
   painted = false
   buildAtlas()
   return true
@@ -415,12 +410,11 @@ export function resize() {
 document.fonts?.addEventListener('loadingdone', () => {
   if (!width) return
   buildAtlas()
-  paint(lastPaint)
 })
 
 // Follow the three camera moves in the 28s loop, in 640x360 source coordinates.
 // Change angles only in the dissolves so the crop never follows individual strides.
-function drawPhoneFrame(source, time) {
+function phoneCamera(time) {
   let span, centerX, angle = 0
   if (time >= 4.65 && time < 13.8) {
     // Tilt the overhead view to fit both outstretched arms along the diagonal.
@@ -438,33 +432,16 @@ function drawPhoneFrame(source, time) {
     span = 326 - Math.abs(offset) * 10
     centerX = 336 - offset * 3.5
   }
-  sampler.save()
-  sampler.translate(sampW / 2, sampH / 2)
-  sampler.rotate(angle)
-  sampler.scale(sampW / span, sampW / span)
-  sampler.drawImage(source, -centerX, -180, 640, 360)
-  sampler.restore()
+  return {centerX, scale: span / frameWidth, cos: Math.cos(angle), sin: Math.sin(angle)}
 }
 
-// Downsample the running video onto the semantic text-grid cells with clean blue-key
-// separation (immune to dark-navy sky corners) and camera-cut detection (zero ghost trails).
-function sampleVideoGrid(source, time) {
-  if (source === cachedSource && time === cachedTime) return true
-  sampler.clearRect(0, 0, sampW, sampH)
-  if (phonePortrait) drawPhoneFrame(source, time)
-  else sampler.drawImage(source, 0, 0, sampW, sampH)
-  const px = sampler.getImageData(0, 0, sampW, sampH).data
-
-  // A decoder can report current data but draw nothing or solid black. Every
-  // real frame has blue sky, even in the dissolves. Retry blanks next paint.
-  let hasSky = false
-  for (let p = 0; p < px.length; p += 4 * 37) {
-    if (px[p + 2] > px[p] + 30) { hasSky = true; break }
-  }
-  if (!hasSky) return false
-  const isTimeJump = source !== cachedSource || Math.abs(time - cachedTime) > .25
-  cachedSource = source
-  cachedTime = time
+function sampleFrameGrid(frameBytes, srcW, srcH, frameIdx, loopTime) {
+  // frameAt can return a fresh subarray view of the same packed frame.
+  if (frameIdx === cachedIndex && frameBytes.buffer === cachedFrame?.buffer &&
+      frameBytes.byteOffset === cachedFrame.byteOffset) return
+  const isTimeJump = !cachedFrame || Math.abs(frameIdx - cachedIndex) > 4
+  cachedFrame = frameBytes
+  cachedIndex = frameIdx
 
   prevFgBuf.set(fgBuf)
   fgBuf.fill(0)
@@ -472,51 +449,57 @@ function sampleVideoGrid(source, time) {
   warmBuf.fill(0)
   gradBuf.fill(0)
 
-  const sx = sampW / frameWidth
-  const sy = sampH / frameHeight
-
+  const sx = srcW / frameWidth
+  const sy = srcH / frameHeight
+  const camera = phonePortrait ? phoneCamera(loopTime) : null
   let fgCells = 0, flippedCells = 0
 
   for (let r = 0; r < rows; r++) {
-    const cy = offY + (r + .5) * cell
-    const v = (cy - frameY) * sy
-    if (v < 0 || v >= sampH) continue
-    const y0 = Math.max(0, Math.floor((offY + r * cell - frameY) * sy))
-    const y1 = Math.min(sampH - 1, Math.floor((offY + (r + 1) * cell - frameY) * sy))
+    const top = offY + r * cell - frameY
+    const cy = top + cell * .5
+    if (cy < 0 || cy >= frameHeight) continue
+    const y0 = camera ? 0 : Math.max(0, Math.floor(top * sy))
+    const y1 = camera ? 1 : Math.min(srcH - 1, Math.floor((top + cell) * sy))
     const rowOff = r * cols
 
     for (let c = 0; c < cols; c++) {
-      const cx = offX + (c + .5) * cell
-      const u = (cx - frameX) * sx
-      if (u < 0 || u >= sampW) continue
-      const x0 = Math.max(0, Math.floor((offX + c * cell - frameX) * sx))
-      const x1 = Math.min(sampW - 1, Math.floor((offX + (c + 1) * cell - frameX) * sx))
+      const left = offX + c * cell - frameX
+      const cx = left + cell * .5
+      if (cx < 0 || cx >= frameWidth) continue
+      const x0 = camera ? 0 : Math.max(0, Math.floor(left * sx))
+      const x1 = camera ? 1 : Math.min(srcW - 1, Math.floor((left + cell) * sx))
 
-      let fgSum = 0, fgCnt = 0, fgLumSum = 0, total = 0, warmSum = 0
+      // Each nonzero nibble contributes exactly one foreground sample.
+      let fgCnt = 0, fgLumSum = 0, total = 0, warmSum = 0
       for (let yy = y0; yy <= y1; yy++) {
-        let p = (yy * sampW + x0) * 4
-        for (let xx = x0; xx <= x1; xx++, p += 4) {
+        for (let xx = x0; xx <= x1; xx++) {
           total++
-          if (!px[p + 3]) continue // Outside the rotated portrait frame.
-          const R = px[p], G = px[p + 1], B = px[p + 2]
-          const light = (.25 * R + .57 * G + .18 * B) / 255
-          const blueKey = B - Math.max(R, G * .74)
-          // Reject pure saturated dark-cobalt sky corners while keeping Nagara's charcoal-navy blazer intact.
-          const isDarkNavySky = B > R * 1.55 + 14 && B > G * 1.32 + 10 && (B - R) > 26 && R < 44 && G < 54
-          const fg = isDarkNavySky ? 0 : 1 - smooth(20, 44, blueKey) * smooth(30, 52, B)
-          fgSum += fg
-          if (fg >= .46) {
-            fgCnt++
-            fgLumSum += light
-            const wVal = R > G && G > B ? smooth(62, 120, R - B) * smooth(108, 178, R) : 0
-            warmSum += wVal
+          let p = yy * srcW + xx
+          if (camera) {
+            // Invert the 640×360 camera rotation at the four quarter-cell
+            // positions. Samples outside the source still count as sky.
+            const dx = (left + (.25 + xx * .5) * cell - frameWidth * .5) * camera.scale
+            const dy = (top + (.25 + yy * .5) * cell - frameHeight * .5) * camera.scale
+            const u = (camera.centerX + dx * camera.cos + dy * camera.sin) * (srcW / 640)
+            const v = (180 - dx * camera.sin + dy * camera.cos) * (srcH / 360)
+            if (u < 0 || u >= srcW || v < 0 || v >= srcH) continue
+            p = Math.floor(v) * srcW + Math.floor(u)
+          }
+          const value = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+          if (!value) continue
+          fgCnt++
+          if (value === 15) {
+            fgLumSum += .62
+            warmSum++
+          } else {
+            fgLumSum += (value - 1) / 13
           }
         }
       }
 
       if (!total) continue
       const idx = rowOff + c
-      const fgAvg = fgSum / total
+      const fgAvg = fgCnt / total
       fgBuf[idx] = fgAvg
       if (fgCnt > 0) {
         lumaBuf[idx] = fgLumSum / fgCnt
@@ -527,7 +510,7 @@ function sampleVideoGrid(source, time) {
     }
   }
 
-  // Clear kinetic wake on seeks or abrupt video camera cuts so old angles never ghost.
+  // Clear kinetic wake on seeks or abrupt camera cuts so old angles never ghost.
   const isCut = isTimeJump || (fgCells > 20 && flippedCells / fgCells > .32)
   if (isCut) {
     motionBuf.fill(0)
@@ -558,7 +541,6 @@ function sampleVideoGrid(source, time) {
       }
     }
   }
-  return true
 }
 
 // Step acceleration-gated sand-sifting hover field.
@@ -1151,13 +1133,13 @@ export function exportTextFrame() {
   return lines.join('\n')
 }
 
-export function paint(t) {
+export function paint(t, loopTime = t) {
   lastPaint = t
-  if (!width || !height || !atlas) return
-  const videoReady = video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0
-  if (!videoReady || !sampleVideoGrid(video, video.currentTime)) {
-    if (!opening.naturalWidth || !sampleVideoGrid(opening, 0)) return
-  }
+  if (!width || !height || !atlas || !frameSource?.loadedFrames) return
+  const frameIdx = Math.min(frameSource.loadedFrames - 1, Math.floor(loopTime * frameSource.fps))
+  const frame = frameSource.frameAt(frameIdx)
+  if (!frame) return
+  sampleFrameGrid(frame, frameSource.width, frameSource.height, frameIdx, loopTime)
 
   const wasPainted = painted
   stepDynamics(t)

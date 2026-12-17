@@ -7,13 +7,12 @@
   <title>Runaway — Brunix Michel</title>
   <link rel="icon" href="/mark.svg">
   <link rel="preload" href="/fonts/bitcount-grid-single-500.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/opening.webp" as="image" fetchpriority="high">
+  <link rel="preload" href="/runaway-frames.rny" as="fetch" crossorigin fetchpriority="high">
   <!-- Opening straight into the blog: keep the runners hidden until the paper is down. -->
   <script>if (/^#blog(\/|$)/.test(location.hash)) document.documentElement.classList.add('boot-blog')</script>
   <style>
     /* Keep the canvas's default 300×150 size out of layout while CSS loads. */
-    #stage, #art, video { position:absolute; inset:0; width:100%; height:100% }
-    video { opacity:.001; pointer-events:none }
+    #stage, #art { position:absolute; inset:0; width:100%; height:100% }
   </style>
   <link rel="stylesheet" href="./style.css">
 </head>
@@ -21,16 +20,7 @@
   <main>
     <section id="stage" aria-label="Generative typographic running animation">
       <h1>Runaway</h1>
-      <video autoplay loop playsinline muted preload="auto" aria-hidden="true"></video>
-      <script>
-        {
-          const v = document.currentScript.previousElementSibling
-          const small = matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 540px)').matches
-          v.muted = true
-          v.src = small ? '/escape-mobile.mp4' : '/escape.mp4'
-          if (!/^#blog(\/|$)/.test(location.hash)) v.play().catch(() => {})
-        }
-      </script>
+      <audio id="soundtrack" loop preload="auto" src="/escape-audio.m4a"></audio>
       <p id="videoError" role="alert" hidden>Playback failed. <button id="retry">Try again</button></p>
       <canvas id="art" role="img" aria-label="Generative text-matrix animation on stark white paper: song lyrics, punched typographic blocks, micro-text stippling, color accents, and sweeping Bezier threads form Nagara and Mizuho running hand in hand."></canvas>
     </section>
