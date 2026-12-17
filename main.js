@@ -129,7 +129,7 @@ const NORMAL_VOL = .55
 const LOW_VOL = .06
 let audioCtx = null, output = null
 let playRequest = 0
-let userWantsSound = false, pendingUnlock = false, audioLevel = 0, audioFadeRaf = 0
+let userWantsSound = true, pendingUnlock = false, audioLevel = 0, audioFadeRaf = 0
 
 function applyAudioLevel(level) {
   audioLevel = Math.min(1, Math.max(0, level))
