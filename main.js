@@ -1,6 +1,6 @@
 import {loadCollection} from './collection.js'
 import {createFrameStream} from './frames.js'
-import {paint, setFrameSource, setAlbum, resize, setPointer, isMeshActive, captureProof} from './art.js'
+import {paint, setFrameSource, setAlbum, resize, setPointer, clearHover, isMeshActive, captureProof} from './art.js'
 import {initSignature} from './signature.js'
 import {createCover} from './cover.js'
 import {initBlog} from './blog.js'
@@ -53,7 +53,7 @@ function tick(nowMs) {
     let next = loopTime + dt
     // Slew by at most 10%, taking the shorter path across the loop seam.
     // A stalled or blocked soundtrack can never stop the visual clock.
-    if (!film.paused && !film.muted && audioLevel > 0 && !film.seeking &&
+    if (!inBlog() && !film.paused && !film.muted && audioLevel > 0 && !film.seeking &&
         film.readyState >= film.HAVE_FUTURE_DATA && (!output || audioCtx.state === 'running')) {
       const drift = (film.currentTime - next + duration * 1.5) % duration - duration * .5
       next += Math.max(-dt * .1, Math.min(dt * .1, drift * dt * 3))
@@ -137,7 +137,7 @@ film.onerror = () => pauseAudio()
 const NORMAL_VOL = .55
 const LOW_VOL = .06
 let audioCtx = null, output = null
-let playRequest = 0
+let playRequest = 0, audioStarting = false
 let userWantsSound = true, pendingUnlock = false, audioLevel = 0, audioFadeRaf = 0
 
 function applyAudioLevel(level) {
@@ -149,12 +149,13 @@ function applyAudioLevel(level) {
   film.muted = silent
 }
 
-function fadeAudioTo(target, ms) {
+function fadeAudioTo(target, ms, onDone) {
   cancelAnimationFrame(audioFadeRaf)
   audioFadeRaf = 0
   const from = audioLevel
   if (ms <= 0 || Math.abs(target - from) < .002) {
     applyAudioLevel(target)
+    onDone?.()
     return
   }
   applyAudioLevel(from)
@@ -168,6 +169,7 @@ function fadeAudioTo(target, ms) {
       // Let asynchronous media backends settle before confirming the endpoint.
       applyAudioLevel(target)
       audioFadeRaf = 0
+      onDone?.()
     })
   }
   audioFadeRaf = requestAnimationFrame(step)
@@ -181,8 +183,18 @@ function updateSoundUI() {
   $('#sound span').textContent = audible ? 'Mute' : 'Unmute'
 }
 
-function pauseAudio() {
-  ++playRequest
+function pauseAudio(fadeMs = 0) {
+  const request = ++playRequest
+  audioStarting = false
+  if (fadeMs > 0 && !film.paused && audioLevel > .001 && visible()) {
+    updateSoundUI()
+    fadeAudioTo(0, fadeMs, () => {
+      if (request !== playRequest) return
+      film.pause()
+      updateSoundUI()
+    })
+    return
+  }
   fadeAudioTo(0, 0)
   film.pause()
   updateSoundUI()
@@ -205,18 +217,25 @@ async function playAudio(retry = true) {
     return
   }
   const request = ++playRequest
+  audioStarting = true
   pendingUnlock = false
+  const resumingFade = !film.paused && !film.muted && audioLevel > LOW_VOL
+  const startLevel = resumingFade ? audioLevel : LOW_VOL
   alignAudio()
-  // Call play inside the gesture, but keep Safari muted until the gain is
-  // connected (or we can verify native volume changes actually take effect).
+  // Connect Web Audio gain before unmuting so iOS Safari (read-only volume=1) never blasts at full volume.
+  // Only call muted play() synchronously during a user gesture so Safari unlocks without double-playing on load.
   if (!output || audioCtx.state !== 'running') {
-    film.muted = true
-    film.play().catch(() => {})
-    await ensureBitcrusher(navigator.userActivation?.isActive !== false ? 220 : 0)
+    const inGesture = navigator.userActivation ? navigator.userActivation.isActive : true
+    if (inGesture) {
+      film.muted = true
+      film.play().catch(() => {})
+    }
+    await ensureBitcrusher(inGesture ? 220 : 80)
     if (request !== playRequest) return
     if (!output) {
-      film.volume = NORMAL_VOL * LOW_VOL
+      film.volume = NORMAL_VOL * startLevel
       if (film.volume > .5) {
+        audioStarting = false
         pendingUnlock = true
         pauseAudio()
         return
@@ -224,11 +243,12 @@ async function playAudio(retry = true) {
     }
   }
 
-  fadeAudioTo(LOW_VOL, 0)
+  fadeAudioTo(startLevel, 0)
   try {
     await film.play()
   } catch (err) {
     if (request !== playRequest) return
+    audioStarting = false
     if (err?.name === 'AbortError' && retry) {
       const resume = () => {
         if (request === playRequest) playAudio(false)
@@ -242,17 +262,19 @@ async function playAudio(retry = true) {
     return
   }
   if (request !== playRequest) return
+  audioStarting = false
   alignAudio()
   updateSoundUI()
-  fadeAudioTo(1, 2500)
+  const rampMs = Math.round(2500 * Math.max(.25, 1 - startLevel))
+  fadeAudioTo(1, rampMs)
 }
 
-function syncAudioForRoute() {
+function syncAudioForRoute({fade = false} = {}) {
   const blogActive = inBlog()
   sound.inert = blogActive
   sound.setAttribute('aria-hidden', String(blogActive))
   if (blogActive || !visible() || !userWantsSound || !buffered || film.error) {
-    pauseAudio()
+    pauseAudio(blogActive && fade ? 450 : 0)
   } else if (!pendingUnlock || navigator.userActivation?.hasBeenActive) {
     playAudio()
   }
@@ -398,6 +420,12 @@ function handleAudioGesture(e) {
   if (e.type === 'pointerdown' && e.pointerType !== 'mouse' && navigator.userActivation?.isActive === false) return
   if (e.type === 'pointerup' && e.pointerType === 'mouse') return
   if (inBlog() || !userWantsSound || film.error) return
+  if (audioStarting) {
+    // Do not cancel an in-flight gesture unlock; just reinforce media/AudioContext activation.
+    film.play().catch(() => {})
+    if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {})
+    return
+  }
   if (pendingUnlock || film.muted || film.paused) playAudio()
   else if (!output || audioCtx?.state !== 'running') ensureBitcrusher()
 }
@@ -483,6 +511,7 @@ function setPanel(next, {restoreFocus = false, slug = null, instant = false, foc
   // Every page of the blog starts at its top, except the list you came back to.
   if (prev === 'blog' && next === 'post') listScroll = main.scrollTop
   if (!(prev === 'post' && next === 'blog')) main.scrollTop = 0
+  if (showAbout) aboutPanel.scrollTop = 0
 
   finishLeave()
   const body = document.body.classList
@@ -527,7 +556,7 @@ function setPanel(next, {restoreFocus = false, slug = null, instant = false, foc
   }
 
   if (nowBlog !== wasBlog) {
-    syncAudioForRoute()
+    syncAudioForRoute({fade: !instant})
   }
 
   document.title = next === 'post' ? `${blog.find(slug).title.toLowerCase()} — brunix michel`
@@ -535,9 +564,8 @@ function setPanel(next, {restoreFocus = false, slug = null, instant = false, foc
     : HOME_TITLE
 
   if (showAbout) {
-    aboutPanel.scrollTop = 0
     pullLiveProof(false)
-    closeAbout.focus()
+    closeAbout.focus({preventScroll: true})
   } else if (instant) {
     // Arriving from a link: leave focus at the start of the page.
   } else if (title) {
@@ -722,6 +750,7 @@ window.addEventListener('touchmove', e => {
     }
   } else if (dy < -68 && Math.abs(dy) > Math.abs(dx) * 1.6) {
     touchTrack = false
+    clearHover()
     setPanel('about')
     scrollLockUntil = performance.now() + 650
   }

@@ -115,6 +115,7 @@ export function setFrameSource(stream) {
 
 // Per-cell semantic buffers
 let fgBuf, prevFgBuf, lumaBuf, warmBuf, gradBuf, motionBuf
+let leftFgBuf, rightFgBuf, haloMaskBuilt = false
 let cellHash, rowPhase, rowStyle
 // Compiled text-matrix frame buffers (the engine literally compiles & renders from text!)
 let tokBuf, chBuf, colBuf, alphaBuf
@@ -309,24 +310,18 @@ function prewarmAlbum(images) {
     idleHandle = 0
   }
   let idx = 0
+  const schedule = () => {
+    idleHandle = typeof requestIdleCallback === 'function'
+      ? requestIdleCallback(next, {timeout: 300})
+      : setTimeout(next, 90)
+  }
   const next = () => {
+    idleHandle = 0
     if (idx >= images.length || album !== images) return
     memoryField(images[idx++])
-    if (idx < images.length) {
-      idleHandle = typeof requestIdleCallback === 'function'
-        ? requestIdleCallback(next, {timeout: 250})
-        : setTimeout(next, 16)
-    }
+    if (idx < images.length) schedule()
   }
-  if (images.length) {
-    memoryField(images[0])
-    idx = 1
-    if (idx < images.length) {
-      idleHandle = typeof requestIdleCallback === 'function'
-        ? requestIdleCallback(next, {timeout: 250})
-        : setTimeout(next, 16)
-    }
-  }
+  if (images.length) schedule()
 }
 
 export function setAlbum(images, t = lastPaint) {
@@ -361,6 +356,26 @@ export function setPointer(x, y, active, isTouch = false) {
     ptrVX *= .4
     ptrVY *= .4
   }
+}
+
+export function clearHover() {
+  const had = ptrActive || ptrPresence > 0 || glowPresence > 0 || siftEnergy > 0 || sandEnergy > 0
+  ptrActive = false
+  ptrPresence = 0
+  glowPresence = 0
+  ptrSpeed = 0
+  ptrVX = 0
+  ptrVY = 0
+  siftEnergy = 0
+  sandEnergy = 0
+  if (revBuf) {
+    revBuf.fill(0)
+    dispXBuf.fill(0)
+    dispYBuf.fill(0)
+    velXBuf.fill(0)
+    velYBuf.fill(0)
+  }
+  if (had) needsRender = true
 }
 
 export function isMeshActive() {
@@ -423,9 +438,13 @@ export function resize() {
   fgBuf = new Float32Array(n)
   prevFgBuf = new Float32Array(n)
   lumaBuf = new Float32Array(n)
+  lumaBuf.fill(1)
   warmBuf = new Float32Array(n)
   gradBuf = new Float32Array(n)
   motionBuf = new Float32Array(n)
+  leftFgBuf = new Int16Array(n)
+  rightFgBuf = new Int16Array(n)
+  haloMaskBuilt = false
   cellHash = new Float32Array(n)
   grainBuf = new Float32Array(n)
   tokBuf = new Uint8Array(n)
@@ -528,12 +547,7 @@ function sampleFrameGrid(frameBytes, srcW, srcH, frameIdx, loopTime) {
   const isTimeJump = !cachedFrame || Math.abs(frameIdx - cachedIndex) > 4
   cachedFrame = frameBytes
   cachedIndex = frameIdx
-
-  prevFgBuf.set(fgBuf)
-  fgBuf.fill(0)
-  lumaBuf.fill(1)
-  warmBuf.fill(0)
-  gradBuf.fill(0)
+  haloMaskBuilt = false
 
   const sx = srcW / frameWidth
   const sy = srcH / frameHeight
@@ -541,62 +555,155 @@ function sampleFrameGrid(frameBytes, srcW, srcH, frameIdx, loopTime) {
   const rMax = Math.min(rows - 1, Math.ceil((frameY + frameHeight - offY) / cell))
   const cMin = Math.max(0, Math.floor((frameX - offX) / cell))
   const cMax = Math.min(cols - 1, Math.ceil((frameX + frameWidth - offX) / cell))
+
+  // Rows outside [rMin..rMax] stay permanent sky between resizes, so clear only the active band.
+  const bandStart = rMin * cols
+  const bandEnd = (rMax + 1) * cols
+  prevFgBuf.set(fgBuf.subarray(bandStart, bandEnd), bandStart)
+  fgBuf.fill(0, bandStart, bandEnd)
+  lumaBuf.fill(1, bandStart, bandEnd)
+  warmBuf.fill(0, bandStart, bandEnd)
+  gradBuf.fill(0, bandStart, bandEnd)
+
   const camera = phonePortrait ? phoneCamera(loopTime) : null
   if (camera) projectCamera(camera, srcW, srcH, cMin, cMax, rMin, rMax)
   let fgCells = 0, flippedCells = 0
   let first = rows, last = -1
 
-  for (let r = rMin; r <= rMax; r++) {
-    const top = offY + r * cell - frameY
-    const cy = top + cell * .5
-    if (cy < 0 || cy >= frameHeight) continue
-    const y0 = camera ? 0 : Math.max(0, Math.min(srcH, Math.round(top * sy)))
-    const yEnd = camera ? 2 : Math.max(y0, Math.min(srcH, Math.round((offY + (r + 1) * cell - frameY) * sy)))
-    const rowOff = r * cols
+  if (camera) {
+    const rotated = camera.sin !== 0
+    for (let r = rMin; r <= rMax; r++) {
+      const top = offY + r * cell - frameY
+      const cy = top + cell * .5
+      if (cy < 0 || cy >= frameHeight) continue
+      const rowOff = r * cols
+      const ru0 = rowU[2 * r], ru1 = rowU[2 * r + 1]
+      const rv0 = rowV[2 * r], rv1 = rowV[2 * r + 1]
+      // Fast pre-checked row indices for axis-aligned portrait shots (side & rear views).
+      const rv0Row = !rotated && rv0 >= 0 && rv0 < srcH ? (rv0 | 0) * srcW : -1
+      const rv1Row = !rotated && rv1 >= 0 && rv1 < srcH ? (rv1 | 0) * srcW : -1
 
-    for (let c = cMin; c <= cMax; c++) {
-      const left = offX + c * cell - frameX
-      const cx = left + cell * .5
-      if (cx < 0 || cx >= frameWidth) continue
-      const x0 = camera ? 0 : Math.max(0, Math.min(srcW, Math.round(left * sx)))
-      const xEnd = camera ? 2 : Math.max(x0, Math.min(srcW, Math.round((offX + (c + 1) * cell - frameX) * sx)))
+      for (let c = cMin; c <= cMax; c++) {
+        const left = offX + c * cell - frameX
+        const cx = left + cell * .5
+        if (cx < 0 || cx >= frameWidth) continue
+        const cu0 = colU[2 * c], cu1 = colU[2 * c + 1]
+        let fgCnt = 0, fgLumSum = 0, warmSum = 0
 
-      // Each nonzero nibble contributes exactly one foreground sample.
-      const total = (xEnd - x0) * (yEnd - y0)
-      let fgCnt = 0, fgLumSum = 0, warmSum = 0
-      for (let yy = y0; yy < yEnd; yy++) {
-        for (let xx = x0; xx < xEnd; xx++) {
-          let p
-          if (camera) {
-            // Samples outside the source still count as sky.
-            const u = colU[2 * c + xx] + rowU[2 * r + yy]
-            const v = colV[2 * c + xx] + rowV[2 * r + yy]
-            if (u < 0 || u >= srcW || v < 0 || v >= srcH) continue
-            p = Math.floor(v) * srcW + Math.floor(u)
-          } else {
-            p = yy * srcW + xx
+        if (!rotated) {
+          const u0i = cu0 >= 0 && cu0 < srcW ? (cu0 | 0) : -1
+          const u1i = cu1 >= 0 && cu1 < srcW ? (cu1 | 0) : -1
+          if (rv0Row >= 0) {
+            if (u0i >= 0) {
+              const p = rv0Row + u0i
+              const v = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+              if (v) { fgCnt++; fgLumSum += sampleLuma[v]; if (v === 15) warmSum++ }
+            }
+            if (u1i >= 0) {
+              const p = rv0Row + u1i
+              const v = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+              if (v) { fgCnt++; fgLumSum += sampleLuma[v]; if (v === 15) warmSum++ }
+            }
           }
-          const value = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
-          if (!value) continue
-          fgCnt++
-          fgLumSum += sampleLuma[value]
-          if (value === 15) warmSum++
+          if (rv1Row >= 0) {
+            if (u0i >= 0) {
+              const p = rv1Row + u0i
+              const v = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+              if (v) { fgCnt++; fgLumSum += sampleLuma[v]; if (v === 15) warmSum++ }
+            }
+            if (u1i >= 0) {
+              const p = rv1Row + u1i
+              const v = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+              if (v) { fgCnt++; fgLumSum += sampleLuma[v]; if (v === 15) warmSum++ }
+            }
+          }
+        } else {
+          const cv0 = colV[2 * c], cv1 = colV[2 * c + 1]
+          let u = cu0 + ru0, v = cv0 + rv0
+          if (u >= 0 && u < srcW && v >= 0 && v < srcH) {
+            const p = (v | 0) * srcW + (u | 0)
+            const val = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+            if (val) { fgCnt++; fgLumSum += sampleLuma[val]; if (val === 15) warmSum++ }
+          }
+          u = cu1 + ru0; v = cv1 + rv0
+          if (u >= 0 && u < srcW && v >= 0 && v < srcH) {
+            const p = (v | 0) * srcW + (u | 0)
+            const val = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+            if (val) { fgCnt++; fgLumSum += sampleLuma[val]; if (val === 15) warmSum++ }
+          }
+          u = cu0 + ru1; v = cv0 + rv1
+          if (u >= 0 && u < srcW && v >= 0 && v < srcH) {
+            const p = (v | 0) * srcW + (u | 0)
+            const val = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+            if (val) { fgCnt++; fgLumSum += sampleLuma[val]; if (val === 15) warmSum++ }
+          }
+          u = cu1 + ru1; v = cv1 + rv1
+          if (u >= 0 && u < srcW && v >= 0 && v < srcH) {
+            const p = (v | 0) * srcW + (u | 0)
+            const val = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+            if (val) { fgCnt++; fgLumSum += sampleLuma[val]; if (val === 15) warmSum++ }
+          }
         }
-      }
 
-      if (!total) continue
-      const idx = rowOff + c
-      const fgAvg = camera ? fgCnt * .25 : fgCnt / total
-      fgBuf[idx] = fgAvg
-      if (fgCnt > 0) {
-        if (r < first) first = r
-        last = r
-        const weight = camera ? quarterWeights[fgCnt] : 1 / fgCnt
-        lumaBuf[idx] = fgLumSum * weight
-        warmBuf[idx] = warmSum * weight
+        const idx = rowOff + c
+        const fgAvg = fgCnt * .25
+        fgBuf[idx] = fgAvg
+        if (fgCnt > 0) {
+          if (r < first) first = r
+          last = r
+          const weight = quarterWeights[fgCnt]
+          lumaBuf[idx] = fgLumSum * weight
+          warmBuf[idx] = warmSum * weight
+        }
+        if (fgAvg >= .4) fgCells++
+        if ((fgAvg >= .4) !== (prevFgBuf[idx] >= .4)) flippedCells++
       }
-      if (fgAvg >= .4) fgCells++
-      if ((fgAvg >= .4) !== (prevFgBuf[idx] >= .4)) flippedCells++
+    }
+  } else {
+    for (let r = rMin; r <= rMax; r++) {
+      const top = offY + r * cell - frameY
+      const cy = top + cell * .5
+      if (cy < 0 || cy >= frameHeight) continue
+      const y0 = Math.max(0, Math.min(srcH, Math.round(top * sy)))
+      const yEnd = Math.max(y0, Math.min(srcH, Math.round((offY + (r + 1) * cell - frameY) * sy)))
+      const rowOff = r * cols
+
+      for (let c = cMin; c <= cMax; c++) {
+        const left = offX + c * cell - frameX
+        const cx = left + cell * .5
+        if (cx < 0 || cx >= frameWidth) continue
+        const x0 = Math.max(0, Math.min(srcW, Math.round(left * sx)))
+        const xEnd = Math.max(x0, Math.min(srcW, Math.round((offX + (c + 1) * cell - frameX) * sx)))
+
+        // Each nonzero nibble contributes exactly one foreground sample.
+        const total = (xEnd - x0) * (yEnd - y0)
+        if (!total) continue
+        let fgCnt = 0, fgLumSum = 0, warmSum = 0
+        for (let yy = y0; yy < yEnd; yy++) {
+          const yOff = yy * srcW
+          for (let xx = x0; xx < xEnd; xx++) {
+            const p = yOff + xx
+            const value = (frameBytes[p >> 1] >> ((p & 1) ? 0 : 4)) & 15
+            if (!value) continue
+            fgCnt++
+            fgLumSum += sampleLuma[value]
+            if (value === 15) warmSum++
+          }
+        }
+
+        const idx = rowOff + c
+        const fgAvg = fgCnt / total
+        fgBuf[idx] = fgAvg
+        if (fgCnt > 0) {
+          if (r < first) first = r
+          last = r
+          const weight = 1 / fgCnt
+          lumaBuf[idx] = fgLumSum * weight
+          warmBuf[idx] = warmSum * weight
+        }
+        if (fgAvg >= .4) fgCells++
+        if ((fgAvg >= .4) !== (prevFgBuf[idx] >= .4)) flippedCells++
+      }
     }
   }
 
@@ -604,7 +711,7 @@ function sampleFrameGrid(frameBytes, srcW, srcH, frameIdx, loopTime) {
   const isCut = isTimeJump || (fgCells > 20 && flippedCells / fgCells > .32)
   if (isCut) {
     motionBuf.fill(0)
-    prevFgBuf.set(fgBuf)
+    prevFgBuf.set(fgBuf.subarray(bandStart, bandEnd), bandStart)
   }
 
   // Include the old extent while the wake decays, even if a runner has left it.
@@ -617,11 +724,11 @@ function sampleFrameGrid(frameBytes, srcW, srcH, frameIdx, loopTime) {
       if (fgBuf[i] >= .22) {
         const dfx = fgBuf[i + 1] - fgBuf[i - 1]
         const dfy = fgBuf[i + cols] - fgBuf[i - cols]
-        const fgEdge = Math.hypot(dfx, dfy)
+        const fgEdge = Math.sqrt(dfx * dfx + dfy * dfy)
 
         const dlx = lumaBuf[i + 1] - lumaBuf[i - 1]
         const dly = lumaBuf[i + cols] - lumaBuf[i - cols]
-        const lumEdge = Math.hypot(dlx, dly)
+        const lumEdge = Math.sqrt(dlx * dlx + dly * dly)
 
         gradBuf[i] = clamp(Math.max(fgEdge * 1.05, lumEdge * 1.20))
       }
@@ -782,7 +889,7 @@ function stepDynamics(t) {
         velYBuf[i] += fy * dt
         let ndx = dispXBuf[i] + velXBuf[i] * dt
         let ndy = dispYBuf[i] + velYBuf[i] * dt
-        const dm = Math.hypot(ndx, ndy)
+        const dm = Math.sqrt(ndx * ndx + ndy * ndy)
         if (dm > maxDisp) { ndx *= maxDisp / dm; ndy *= maxDisp / dm }
         if (Math.abs(ndx) < .01 && Math.abs(velXBuf[i]) < .05) { ndx = 0; velXBuf[i] = 0 }
         if (Math.abs(ndy) < .01 && Math.abs(velYBuf[i]) < .05) { ndy = 0; velYBuf[i] = 0 }
@@ -881,7 +988,7 @@ function compileTextMatrix(scrollCells, slowTick, pocketTick, chromaA, chromaB) 
 
         // Band 1: Dark structural mass & punch-card edges
         if (dark >= .62) {
-          if (chroma > .56 && grad > .10) {
+          if (chroma > .56 && grad > .18) {
             tokBuf[i] = T_COLOR
             colBuf[i] = Math.floor(hash3(c, r, chromaA) * SHUBIN_PALETTE.length) % SHUBIN_PALETTE.length
           } else if (pocket > .45) {
@@ -915,7 +1022,7 @@ function compileTextMatrix(scrollCells, slowTick, pocketTick, chromaA, chromaB) 
 
         // Band 3: Midtone form (faces, shaded folds, sleeves, legs, shoes)
         if (dark >= .22) {
-          if (chroma > .68 && grad > .14) {
+          if (chroma > .68 && grad > .20) {
             tokBuf[i] = T_COLOR
             colBuf[i] = Math.floor(hash3(c, r, chromaB) * SHUBIN_PALETTE.length) % SHUBIN_PALETTE.length
           } else if (h < .30) {
@@ -931,13 +1038,13 @@ function compileTextMatrix(scrollCells, slowTick, pocketTick, chromaA, chromaB) 
         }
 
         // Band 4: Bright sunlit white shirts, arms, faces, hands, socks!
-        // Sculpt every bright limb/shirt contour cleanly with readable song lyrics, +, and —
-        // while keeping small sunlit interior highlight pockets airy white like poster.jpg.
-        if (grad > .10) {
-          if (chroma > .74 && h > .58) {
+        // Keep faces & sunlit highlights airy on dedicated opaque white paper (never transparent
+        // to hover halftones thanks to the white cutout pass) while sculpting contours cleanly.
+        if (grad > .22) {
+          if (chroma > .78 && grad > .34 && h > .62) {
             tokBuf[i] = T_COLOR
             colBuf[i] = Math.floor(h * SHUBIN_PALETTE.length) % SHUBIN_PALETTE.length
-          } else if (grad > .32 && h < .38) {
+          } else if (grad > .36 && h < .34) {
             tokBuf[i] = T_DOT
           } else if (rStyle === 0 && charIdx >= 0) {
             tokBuf[i] = T_LYRIC
@@ -946,16 +1053,23 @@ function compileTextMatrix(scrollCells, slowTick, pocketTick, chromaA, chromaB) 
           } else {
             tokBuf[i] = charIdx >= 0 && h > .48 ? T_LYRIC : T_PLUS
           }
-        } else if (dark >= .04 || h > .22) {
-          // Cohesive Swiss shading inside white shirts/arms so torsos & legs stay structurally connected!
-          if (rStyle === 0 && charIdx >= 0) {
-            tokBuf[i] = T_LYRIC
-          } else if (rStyle === 2 && h < .84) {
+        } else if (dark >= .08) {
+          // Lightly shaded white cloth & facial features: crisp Swiss ribbons.
+          if (rStyle === 0) {
+            tokBuf[i] = charIdx >= 0 ? T_LYRIC : T_DASH
+          } else if (rStyle === 2) {
             tokBuf[i] = T_DASH
-          } else if (h < .68) {
-            tokBuf[i] = T_PLUS
-          } else if (charIdx >= 0) {
-            tokBuf[i] = T_LYRIC
+          } else {
+            tokBuf[i] = h < .64 ? T_PLUS : (charIdx >= 0 ? T_LYRIC : T_DASH)
+          }
+        } else if (h > .66) {
+          // Pure sunlit white highlights: airy dedicated white paper with subtle sparse marks.
+          if (rStyle === 2) {
+            tokBuf[i] = T_GHOST_DASH
+          } else if (rStyle === 0 && charIdx >= 0) {
+            tokBuf[i] = T_GHOST_LYRIC
+          } else {
+            tokBuf[i] = T_GHOST_PLUS
           }
         }
         continue
@@ -1022,8 +1136,35 @@ function shieldCard() {
   return {
     x0: (l - box.left) * k, x1: (r - box.left) * k,
     y0: (t - box.top) * (height / box.height), y1: (b - box.top) * (height / box.height),
-    pad: 10 * k, feather: 30 * k,
+    pad: 10 * k, feather: 30 * k, k,
   }
+}
+
+// Precompute nearest foreground column to the left and right of every cell in active rows,
+// making exact per-dot tile-edge halo distance O(1) per row instead of O(haloCells^2).
+function ensureHaloMask() {
+  if (haloMaskBuilt) return
+  haloMaskBuilt = true
+  for (let r = activeRowMin; r <= activeRowMax; r++) {
+    const ro = r * cols
+    let last = -1
+    for (let c = 0; c < cols; c++) {
+      if (fgBuf[ro + c] >= .36) last = c
+      leftFgBuf[ro + c] = last
+    }
+    last = cols
+    for (let c = cols - 1; c >= 0; c--) {
+      if (fgBuf[ro + c] >= .36) last = c
+      rightFgBuf[ro + c] = last
+    }
+  }
+}
+
+// Seal only single-cell gaps surrounded on all four sides, without changing the glyph mask.
+function needsCutout(i, c, r) {
+  return fgBuf[i] >= .36 || (c > 0 && c + 1 < cols && r > 0 && r + 1 < rows &&
+    fgBuf[i - 1] >= .36 && fgBuf[i + 1] >= .36 &&
+    fgBuf[i - cols] >= .36 && fgBuf[i + cols] >= .36)
 }
 
 // Render the compiled text matrix in two clean depth passes so mouse hover & sand-sifted
@@ -1101,11 +1242,18 @@ function renderTextMatrix() {
       const maxR = pitch * scale * .54
       const blendB = fieldB && fieldB !== fieldA && photoMix > .01
       const card = shieldCard()
+      const screenScale = card?.k || (stage.getBoundingClientRect().width ? width / stage.getBoundingClientRect().width : 1)
+      const haloPx = 20 * screenScale
+      const haloMinPx = 2 * screenScale
+      const haloCells = Math.ceil(haloPx / cell)
+      const haloMaxD2 = haloPx * haloPx
+      const featherEdges = screenScale > 1.05
+      const featherW = width * .11
+      ensureHaloMask()
 
       if (!gl) {
         ctx.fillStyle = '#070709'
         ctx.globalAlpha = .94
-        ctx.beginPath()
       }
       let dots = 0
       for (let gy = -steps; gy <= steps; gy++) {
@@ -1123,29 +1271,84 @@ function renderTextMatrix() {
           const edgeRev = rev + (grainBuf[idx] - .5) * .20 * (1 - smooth(.40, .86, rev))
           if (edgeRev <= .08) continue
 
-          // Smooth optical halftone blend around Nagara & Mizuho so dots taper cleanly instead of hard-clipping.
-          let minD2 = 16
-          const r0 = Math.max(0, r - 3), r1 = Math.min(rows - 1, r + 3)
-          const c0 = Math.max(0, c - 3), c1 = Math.min(cols - 1, c + 3)
-          for (let rr = r0; rr <= r1; rr++) {
-            const ro = rr * cols
-            const dyc = rr - r
-            for (let cc = c0; cc <= c1; cc++) {
-              if (fgBuf[ro + cc] >= .36) {
-                const dxc = cc - c
-                const d2 = dxc * dxc + dyc * dyc
+          // Sifting can move a background dot onto a runner. Mask its destination too.
+          const px = bx + dispXBuf[idx], py = by + dispYBuf[idx]
+          const dc = Math.floor((px - offX) / cell), dr = Math.floor((py - offY) / cell)
+          if (dc < 0 || dc >= cols || dr < 0 || dr >= rows || fgBuf[dr * cols + dc] >= .36) continue
+
+          let runnerBlend = 1
+          if (featherEdges) {
+            runnerBlend = smooth(0, featherW, Math.min(px, width - px))
+            if (runnerBlend <= .02) continue
+          }
+          if (card) {
+            const qx = Math.max(card.x0 - px, 0, px - card.x1)
+            const qy = Math.max(card.y0 - py, 0, py - card.y1)
+            runnerBlend *= smooth(card.pad, card.pad + card.feather, Math.sqrt(qx * qx + qy * qy))
+            if (runnerBlend <= .02) continue
+          }
+
+          // Exact 20 screen-CSS-px halo from nearest runner tile edge using O(1)-per-row lookups.
+          if (dr + haloCells >= activeRowMin && dr - haloCells <= activeRowMax) {
+            let minD2 = haloMaxD2
+            if (dr >= activeRowMin && dr <= activeRowMax) {
+              const idx0 = dr * cols + dc
+              const lc = leftFgBuf[idx0]
+              if (lc >= 0) {
+                const qx = px - (offX + (lc + 1) * cell)
+                const d2 = qx > 0 ? qx * qx : 0
+                if (d2 < minD2) minD2 = d2
+              }
+              const rc = rightFgBuf[idx0]
+              if (rc < cols) {
+                const qx = (offX + rc * cell) - px
+                const d2 = qx > 0 ? qx * qx : 0
                 if (d2 < minD2) minD2 = d2
               }
             }
+            for (let d = 1; d <= haloCells && minD2 > 0; d++) {
+              const rrDown = dr + d
+              const qyDown = (offY + rrDown * cell) - py
+              const qyDown2 = qyDown * qyDown
+              const rrUp = dr - d
+              const qyUp = py - (offY + (rrUp + 1) * cell)
+              const qyUp2 = qyUp * qyUp
+              if (qyDown2 >= minD2 && qyUp2 >= minD2) break
+
+              if (rrDown >= activeRowMin && rrDown <= activeRowMax && qyDown2 < minD2) {
+                const idxR = rrDown * cols + dc
+                const lc = leftFgBuf[idxR]
+                if (lc >= 0) {
+                  const qx = px - (offX + (lc + 1) * cell)
+                  const d2 = (qx > 0 ? qx * qx : 0) + qyDown2
+                  if (d2 < minD2) minD2 = d2
+                }
+                const rc = rightFgBuf[idxR]
+                if (rc < cols) {
+                  const qx = (offX + rc * cell) - px
+                  const d2 = (qx > 0 ? qx * qx : 0) + qyDown2
+                  if (d2 < minD2) minD2 = d2
+                }
+              }
+              if (rrUp >= activeRowMin && rrUp <= activeRowMax && qyUp2 < minD2) {
+                const idxR = rrUp * cols + dc
+                const lc = leftFgBuf[idxR]
+                if (lc >= 0) {
+                  const qx = px - (offX + (lc + 1) * cell)
+                  const d2 = (qx > 0 ? qx * qx : 0) + qyUp2
+                  if (d2 < minD2) minD2 = d2
+                }
+                const rc = rightFgBuf[idxR]
+                if (rc < cols) {
+                  const qx = (offX + rc * cell) - px
+                  const d2 = (qx > 0 ? qx * qx : 0) + qyUp2
+                  if (d2 < minD2) minD2 = d2
+                }
+              }
+            }
+            runnerBlend *= smooth(haloMinPx, haloPx, Math.sqrt(minD2))
+            if (runnerBlend <= .02) continue
           }
-          let runnerBlend = smooth(.6, 3.1, Math.sqrt(minD2))
-          if (card) {
-            const px = bx + dispXBuf[idx], py = by + dispYBuf[idx]
-            const qx = Math.max(card.x0 - px, 0, px - card.x1)
-            const qy = Math.max(card.y0 - py, 0, py - card.y1)
-            runnerBlend *= smooth(card.pad, card.pad + card.feather, Math.hypot(qx, qy))
-          }
-          if (runnerBlend <= .02) continue
 
           const u = bx / width, v = by / height
           sampleCoveredField(fieldA, u, v, memSampleA)
@@ -1158,8 +1361,8 @@ function renderTextMatrix() {
           const dark = (1 - stretched) * smooth(.08, .50, edgeRev) * runnerBlend
           const rad = Math.sqrt(dark) * maxR
           if (rad > .55) {
-            const dx = (bx + dispXBuf[idx]) * scale
-            const dy = (by + dispYBuf[idx]) * scale
+            const dx = px * scale
+            const dy = py * scale
             if (gl) {
               const j = dots++ * 3
               if (j === dotBuf.length) {
@@ -1171,14 +1374,10 @@ function renderTextMatrix() {
               dotBuf[j + 1] = dy
               dotBuf[j + 2] = rad
             } else {
-              ctx.moveTo(dx + rad, dy)
+              // A single arc lets Canvas use its fast circle path during broad sweeps.
+              ctx.beginPath()
               ctx.arc(dx, dy, rad, 0, Math.PI * 2)
-              // Keep the winding calculation cheap during a broad sweep.
-              if (++dots === 64) {
-                ctx.fill()
-                ctx.beginPath()
-                dots = 0
-              }
+              ctx.fill()
             }
           }
         }
@@ -1186,7 +1385,6 @@ function renderTextMatrix() {
       if (gl) {
         gl.drawDots(dotBuf, dots)
       } else {
-        if (dots) ctx.fill()
         ctx.globalAlpha = 1
       }
     }
@@ -1198,12 +1396,12 @@ function renderTextMatrix() {
     const baseY = offYPx + r * tile
     for (let c = 0; c < cols; c++) {
       const i = ro + c
-      if (fgBuf[i] >= .36 || tokBuf[i] === T_EMPTY) continue
+      if (tokBuf[i] === T_EMPTY || needsCutout(i, c, r)) continue
       drawCell(i, Math.round(offXPx + c * tile + dispXBuf[i] * scale), Math.round(baseY + dispYBuf[i] * scale))
     }
   }
 
-  // Punch out the paper behind runners, including their empty highlights.
+  // Back the runners with opaque paper before drawing their glyphs.
   // Canvas combines adjacent tiles into spans. WebGL preserves instance order.
   if (!gl && curAlpha !== 1) { ctx.globalAlpha = 1; curAlpha = 1 }
   if (cutout) {
@@ -1212,12 +1410,12 @@ function renderTextMatrix() {
       const ro = r * cols
       const dy = offYPx + r * tile
       for (let c = 0; c < cols; c++) {
-        if (fgBuf[ro + c] < .36) continue
+        if (!needsCutout(ro + c, c, r)) continue
         if (gl) {
           pushCell(offXPx + c * tile, dy, 8, 0, 1)
         } else {
           const start = c
-          while (c + 1 < cols && fgBuf[ro + c + 1] >= .36) c++
+          while (c + 1 < cols && needsCutout(ro + c + 1, c + 1, r)) c++
           ctx.fillRect(offXPx + start * tile, dy, (c - start + 1) * tile, tile)
         }
       }
@@ -1303,7 +1501,7 @@ export function paint(t, loopTime = t) {
 }
 
 export function captureProof(w = 320, h = 216) {
-  if (!painted || !width || !height || !stage.width || !stage.height || gl?.isContextLost()) return null
+  if (!painted || !width || !height || !atlas || !tokBuf || gl?.isContextLost()) return null
   const out = document.createElement('canvas')
   out.width = w
   out.height = h
@@ -1312,8 +1510,8 @@ export function captureProof(w = 320, h = 216) {
   g.fillRect(0, 0, w, h)
 
   let minC = cols, maxC = -1, minR = rows, maxR = -1
-  if (fgBuf) {
-    for (let r = 0; r < rows; r++) {
+  if (fgBuf && activeRowMax >= activeRowMin) {
+    for (let r = activeRowMin; r <= activeRowMax; r++) {
       const ro = r * cols
       for (let c = 0; c < cols; c++) {
         if (fgBuf[ro + c] > .28) {
@@ -1340,9 +1538,67 @@ export function captureProof(w = 320, h = 216) {
   const sx = Math.max(0, Math.min(width - sw, cx - sw * .5))
   const sy = Math.max(0, Math.min(height - sh, cy - sh * .5))
 
+  // Render the cropped proof directly from the compiled text matrix + 2D atlas
+  // (zero WebGL redraw and zero multi-megapixel GPU framebuffer readback).
+  const tile = tilePx
+  const rx = w / (sw * scale)
+  const ry = h / (sh * scale)
+  const ox = -sx * scale * rx
+  const oy = -sy * scale * ry
+  const c0 = Math.max(0, Math.floor((sx - offX) / cell))
+  const c1 = Math.min(cols - 1, Math.ceil((sx + sw - offX) / cell))
+  const r0 = Math.max(0, Math.floor((sy - offY) / cell))
+  const r1 = Math.min(rows - 1, Math.ceil((sy + sh - offY) / cell))
+
   g.imageSmoothingEnabled = false
-  // WebGL discards its drawing buffer after compositing. Refill it synchronously.
-  if (gl) renderTextMatrix()
-  g.drawImage(stage, sx * scale, sy * scale, sw * scale, sh * scale, 0, 0, w, h)
+  let curAlpha = 1
+  function blit(i, xPx, yPx) {
+    const tok = tokBuf[i]
+    const a = alphaBuf[i]
+    if (a !== curAlpha) { g.globalAlpha = a; curAlpha = a }
+    let col = 0, row = 0
+    if (tok === T_PUNCH_DOT) col = 1
+    else if (tok === T_PUNCH_RING) col = 2
+    else if (tok === T_DOT) col = 3
+    else if (tok === T_PLUS) col = 4
+    else if (tok === T_DASH) col = 5
+    else if (tok === T_GHOST_PLUS) col = 6
+    else if (tok === T_GHOST_DASH) col = 7
+    else if (tok === T_PUNCH_CHAR) { col = chBuf[i]; row = 1 }
+    else if (tok === T_STIPPLE) { col = colBuf[i]; row = 2 }
+    else if (tok === T_LYRIC_BOLD) { col = chBuf[i]; row = 3 }
+    else if (tok === T_LYRIC) { col = chBuf[i]; row = 4 }
+    else if (tok === T_GHOST_LYRIC) { col = chBuf[i]; row = 5 }
+    else if (tok === T_COLOR || tok === T_CORD) {
+      const cord = tok === T_CORD
+      col = (cord || cellHash[i] > .52) ? chBuf[i] + 1 : 0
+      row = 6 + (cord ? SHUBIN_PALETTE.length : 0) + colBuf[i]
+    }
+    const dx = Math.floor(xPx * rx + ox)
+    const dy = Math.floor(yPx * ry + oy)
+    const dw = Math.ceil((xPx + tile) * rx + ox) - dx
+    const dh = Math.ceil((yPx + tile) * ry + oy) - dy
+    g.drawImage(atlas, col * tile, row * tile, tile, tile, dx, dy, dw, dh)
+  }
+
+  for (let r = r0; r <= r1; r++) {
+    const ro = r * cols
+    const baseY = offYPx + r * tile
+    for (let c = c0; c <= c1; c++) {
+      const i = ro + c
+      if (tokBuf[i] === T_EMPTY || needsCutout(i, c, r)) continue
+      blit(i, offXPx + c * tile + dispXBuf[i] * scale, baseY + dispYBuf[i] * scale)
+    }
+  }
+  for (let r = Math.max(r0, activeRowMin); r <= Math.min(r1, activeRowMax); r++) {
+    const ro = r * cols
+    const baseY = offYPx + r * tile
+    for (let c = c0; c <= c1; c++) {
+      const i = ro + c
+      if (fgBuf[i] < .36 || tokBuf[i] === T_EMPTY) continue
+      blit(i, offXPx + c * tile, baseY)
+    }
+  }
+  g.globalAlpha = 1
   return out
 }

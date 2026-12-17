@@ -21,30 +21,32 @@
 body, h1, h2, p, figure, ul { margin:0 }
 body { -webkit-text-size-adjust:100%; text-size-adjust:100%; overflow:hidden; overscroll-behavior:none; background:var(--paper) }
 main { background:var(--paper); height:100vh; height:100dvh; isolation:isolate; position:relative; user-select:none; -webkit-user-select:none; overflow:clip }
-/* Interpolate the two transforms together. Direct transform transitions can
-   jump back a frame in WebKit when the compositor hands them off. */
-@property --pan-transform {
-  syntax:"<transform-list>";
-  inherits:false;
-  initial-value:translateY(0) scale(1);
+/* Soft paper-white dissolve above the About sheet (GPU opacity, zero blur shadow). */
+main::after {
+  content:'';
+  position:absolute;
+  left:0;
+  right:0;
+  top:calc(50% - 48px);
+  height:48px;
+  z-index:2;
+  background:linear-gradient(to top, var(--paper), transparent);
+  pointer-events:none;
+  opacity:0;
+  transition:opacity .18s ease;
 }
-/* Soft side edges on the shrunk artwork while About is open. */
-@property --feather {
-  syntax:"<percentage>";
-  inherits:false;
-  initial-value:0%;
-}
-#art, #aboutPanel { transform:var(--pan-transform) }
+body.about-open main::after { opacity:1; transition:opacity .26s ease .12s }
+body.blog-open main::after { display:none }
 body.about-open { --pan:.46s cubic-bezier(.22,1,.36,1) }
+/* Matching translate3d + scale lists keep WebKit's transform transition 100% GPU-composited. */
 #art {
   touch-action:none;
   transform-origin:50% 0%;
-  mask-image:linear-gradient(to right, transparent, #000 var(--feather), #000 calc(100% - var(--feather)), transparent);
-  transition:--pan-transform var(--pan), --feather var(--pan);
+  transform:translate3d(0, 0, 0) scale(1);
+  transition:transform var(--pan);
   will-change:transform;
 }
-body.about-open #art { --feather:11% }
-body.about-open #art { --pan-transform:scale(.5) }
+body.about-open #art { transform:translate3d(0, 0, 0) scale(.5) }
 #stage h1, .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
 
 /* Top header: file-tree brand column top-left, sound control top-right. */
@@ -260,7 +262,8 @@ button:focus-visible, a:focus-visible { outline:2px solid var(--ink); outline-of
    more level: years, then posts. A post opens set like a proof, and the tree
    becomes its breadcrumb. main scrolls instead of the page. */
 #cover { position:fixed; left:0; right:0; top:0; width:100%; height:100%; z-index:3; pointer-events:none; visibility:hidden; will-change:transform, opacity }
-#stage { transition:transform .36s cubic-bezier(.22, 1, .36, 1); will-change:transform }
+#stage { transition:transform .36s cubic-bezier(.22, 1, .36, 1) }
+body:is(.blog-open, .blog-leaving) #stage { will-change:transform }
 body.blog-open #stage { position:fixed; transform:translate3d(0, 18px, 0) scale(.982) }
 .boot-blog #stage { visibility:hidden }
 body.blog-open main { overflow-x:hidden; overflow-y:auto; overscroll-behavior:contain }
@@ -464,26 +467,24 @@ body.blog-post #blogLabel::after { background:radial-gradient(circle, currentCol
   inset:50% 0 0;
   z-index:3;
   background:var(--paper);
-  /* A paper-white fade above the sheet, so the artwork dissolves into it instead of ending on a hard line. */
-  box-shadow:0 -34px 44px -6px var(--paper);
   overflow-y:auto;
   overscroll-behavior:contain;
   user-select:text;
   -webkit-user-select:text;
   padding:16px max(var(--edge), env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 28px) max(var(--edge), env(safe-area-inset-left));
-  --pan-transform:translateY(100%);
+  transform:translate3d(0, 100%, 0);
   opacity:0;
   visibility:hidden;
   pointer-events:none;
   will-change:transform, opacity;
-  transition:--pan-transform var(--pan), opacity .28s ease .08s, visibility 0s linear .42s;
+  transition:transform var(--pan), opacity .28s ease .08s, visibility 0s linear .42s;
 }
 body.about-open #aboutPanel {
-  --pan-transform:translateY(0);
+  transform:translate3d(0, 0, 0);
   opacity:1;
   visibility:visible;
   pointer-events:auto;
-  transition:--pan-transform var(--pan), opacity .24s ease, visibility 0s linear 0s;
+  transition:transform var(--pan), opacity .24s ease, visibility 0s linear 0s;
 }
 
 .proof {
@@ -592,7 +593,8 @@ body:not(.playing) .wave b { animation-play-state:paused }
   #sound { gap:6px }
 }
 @media(max-width:680px) {
-  body.about-open #art { --pan-transform:scale(.42) }
+  main::after { top:calc(42% - 48px) }
+  body.about-open #art { transform:translate3d(0, 0, 0) scale(.42) }
   #aboutPanel { inset:42% 0 0; padding-top:8px }
   .proof {
     grid-template-columns:1fr;
@@ -611,10 +613,10 @@ body:not(.playing) .wave b { animation-play-state:paused }
 }
 /* Keep the portrait runners to the right of the tree and above the sheet. */
 @media(max-width:680px) and (max-aspect-ratio:3/5) {
-  body.about-open #art { --pan-transform:translate(7%, -3%) scale(.51) }
+  body.about-open #art { transform:translate3d(7%, -3%, 0) scale(.51) }
 }
 @media(max-width:680px) and (max-aspect-ratio:1/2) {
-  body.about-open #art { --pan-transform:translate(max(0px, 110px - 20vw), -7%) scale(.6) }
+  body.about-open #art { transform:translate3d(max(0px, 110px - 20vw), -7%, 0) scale(.6) }
 }
 @media(max-width:390px) and (max-height:680px) {
   #aboutPanel { padding-bottom:calc(env(safe-area-inset-bottom) + 12px) }
@@ -630,7 +632,8 @@ body:not(.playing) .wave b { animation-play-state:paused }
 }
 @media(min-width:540px) and (max-height:540px) {
   :root { --edge:10px }
-  body.about-open #art { --pan-transform:scale(.38) }
+  main::after { top:calc(38% - 48px) }
+  body.about-open #art { transform:translate3d(0, 0, 0) scale(.38) }
   #aboutPanel { inset:38% 0 0; padding-top:8px }
   .proof { grid-template-columns:180px 1fr; align-items:start; gap:24px }
   #pullProof { flex-direction:column; align-items:flex-start }
