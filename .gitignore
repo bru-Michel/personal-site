@@ -3,4 +3,5 @@ node_modules/
 dist/
 /*.jpg
 /*.jpeg
+/*.mp4
 .DS_Store
